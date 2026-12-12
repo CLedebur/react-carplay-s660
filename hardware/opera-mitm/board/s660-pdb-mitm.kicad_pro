@@ -69,8 +69,19 @@
           "thermal_relief_spoke_width": 0.5
         }
       },
-      "diff_pair_dimensions": [],
-      "drc_exclusions": [],
+      "diff_pair_dimensions": [
+        {
+          "gap": 0.0,
+          "via_gap": 0.0,
+          "width": 0.0
+        }
+      ],
+      "drc_exclusions": [
+        [
+          "lib_footprint_mismatch|53500000|12709999|7b088afa-4e55-4298-928a-9c02f62d033e|00000000-0000-0000-0000-000000000000",
+          "Modified to fix malformed edge cut"
+        ]
+      ],
       "meta": {
         "version": 2
       },
@@ -203,7 +214,15 @@
           "td_width_to_size_filter_ratio": 0.9
         }
       ],
-      "track_widths": [],
+      "track_widths": [
+        0.0,
+        0.2,
+        0.3,
+        0.5,
+        0.8,
+        1.0,
+        2.0
+      ],
       "tuning_pattern_settings": {
         "diff_pair_defaults": {
           "corner_radius_percentage": 80,
@@ -230,7 +249,20 @@
           "spacing": 0.6
         }
       },
-      "via_dimensions": [],
+      "via_dimensions": [
+        {
+          "diameter": 0.0,
+          "drill": 0.0
+        },
+        {
+          "diameter": 0.6,
+          "drill": 0.3
+        },
+        {
+          "diameter": 1.2,
+          "drill": 0.6
+        }
+      ],
       "zones_allow_external_fillets": false
     },
     "ipc2581": {
@@ -240,7 +272,7 @@
       "internal_id": "",
       "mfg": "",
       "mpn": "",
-      "sch_revision": "E"
+      "sch_revision": "C"
     },
     "layer_pairs": [],
     "layer_presets": [],
@@ -506,17 +538,32 @@
         "pcb_color": "rgba(0, 0, 0, 0.000)",
         "priority": 2147483647,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.25,
+        "track_width": 0.2,
         "tuning_profile": "",
         "via_diameter": 0.6,
         "via_drill": 0.3,
         "wire_width": 6
       },
       {
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "Ground",
+        "pcb_color": "rgb(204, 102, 0)",
+        "priority": 2,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.2,
+        "tuning_profile": "",
+        "via_diameter": 0.6,
+        "via_drill": 0.3
+      },
+      {
         "clearance": 0.3,
         "name": "Power12V",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 1,
+        "priority": 4,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
         "track_width": 2.0,
         "tuning_profile": "",
@@ -524,21 +571,45 @@
         "via_drill": 0.6
       },
       {
-        "clearance": 0.2,
-        "name": "Supply",
+        "clearance": 0.3,
+        "name": "RF",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
         "priority": 0,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.8,
+        "tuning_profile": "",
+        "via_diameter": 0.6,
+        "via_drill": 0.3
+      },
+      {
+        "clearance": 0.2,
+        "name": "Supply",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 3,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
         "track_width": 0.5,
         "tuning_profile": "",
-        "via_diameter": 0.8,
-        "via_drill": 0.4
+        "via_diameter": 0.6,
+        "via_drill": 0.3
+      },
+      {
+        "clearance": 0.2,
+        "name": "SupplyLight",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 1,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.3,
+        "tuning_profile": "",
+        "via_diameter": 0.6,
+        "via_drill": 0.3
       }
     ],
     "meta": {
       "version": 5
     },
-    "net_colors": null,
+    "net_colors": {
+      "/GND": "rgb(204, 102, 0)"
+    },
     "netclass_assignments": null,
     "netclass_patterns": [
       {
@@ -562,7 +633,7 @@
         "pattern": "/+3V3_AON"
       },
       {
-        "netclass": "Supply",
+        "netclass": "Ground",
         "pattern": "/GND"
       },
       {
@@ -572,6 +643,34 @@
       {
         "netclass": "Supply",
         "pattern": "/RLY_COIL"
+      },
+      {
+        "netclass": "Power12V",
+        "pattern": "/12V_RAW"
+      },
+      {
+        "netclass": "Supply",
+        "pattern": "/+3V3_MCU"
+      },
+      {
+        "netclass": "SupplyLight",
+        "pattern": "/+1V1"
+      },
+      {
+        "netclass": "SupplyLight",
+        "pattern": "/GPS_VCC_RF"
+      },
+      {
+        "netclass": "SupplyLight",
+        "pattern": "/GPS_BIAS"
+      },
+      {
+        "netclass": "RF",
+        "pattern": "/GPS_RF"
+      },
+      {
+        "netclass": "RF",
+        "pattern": "/GPS_ANT"
       }
     ]
   },
@@ -716,7 +815,7 @@
         "uuid": "37e60dcf-29a2-4f48-b7e8-36836e9499ba"
       }
     ],
-    "used_designators": "",
+    "used_designators": "FAN_CPU1",
     "variants": []
   },
   "sheets": [
