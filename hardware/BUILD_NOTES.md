@@ -3258,8 +3258,8 @@ Not yet judged in the car.
   `mqtt://` connection back until the VPN is up: the login can only publish under `s660/#` (the ACL), and someone would
   need a broker at the same private address on the network the car is on to catch it. Revisit if that changes.
 - **The web page carries the whole setup** as numbered steps (a "Step-by-step setup" box, open until HA is set up):
-  Mosquitto login, ACL, Cloudflare or WireGuard, the integration, this page, the checks, an automation example with
-  the time check and the ack, trying it in the car, and the stolen-unit steps.
+  Mosquitto login, ACL, Cloudflare or WireGuard, the integration, this page, the checks, picking each shortcut's
+  automation (with a hand-written automation as the advanced route), trying it in the car, and the stolen-unit steps.
 
 ### 48.2 Files
 
@@ -3270,8 +3270,9 @@ Not yet judged in the car.
 - `s660-api.js`: `GET /api/ha`, `POST /api/ha/probe|unlock|press` (localhost only, `x-s660-ui` header).
 - `web-admin.js`: the **Home Assistant** page. Set up only here, never with the knob.
 - Web app: `useHomeAssistant.ts`, the switcher row in `NativeUi.tsx`, `nav.ts` (`sw:ha1..3`, `HaView`).
-- `hardware/ha/`: the HA custom integration (imports the backfill) and the README with the setup checklist, the
-  Mosquitto ACL, the Cloudflare steps, example automations, and the stolen-unit runbook.
+- `hardware/ha/`: the HA custom integration (imports the backfill; runs the automation picked per shortcut,
+  `commands.py`) and the README with the setup checklist, the Mosquitto ACL, the Cloudflare steps, example
+  automations, and the stolen-unit runbook.
 
 ### 48.3 The shortcuts
 
@@ -3281,8 +3282,14 @@ Not yet judged in the car.
   Letting go early cancels. The result shows on the button for 4 s: Sent ✓, HA didn't confirm, No connection ·
   not sent, and so on.
 - **Commands are never queued.** QoS 0 (with QoS 1 the client resends an unacknowledged message after a reconnect,
-  so a garage door could open minutes later) and `queueQoSZero: false`. Each carries `ts`; the HA automation ignores
-  a command more than 30 s off (`abs`, so a wrong car clock fails safe).
+  so a garage door could open minutes later) and `queueQoSZero: false`. Each carries `ts`; HA ignores a command more
+  than 30 s off (`abs`, so a wrong car clock fails safe).
+- **Which automation a shortcut runs is chosen in Home Assistant**, never on the car (2026-12-12): S660 head unit >
+  Configure has three automation pickers. The integration checks the press, calls `automation.trigger` (actions only,
+  like Run actions) and answers the car. The car's web page sets only the button name, and shows the mapping from
+  the retained `s660/shortcuts` (ACL: `topic read s660/shortcuts`). Rejected: typing the automation's name on the
+  car's page, because a stolen login could then ask for any automation. A hand-written automation on the device
+  trigger still works for a shortcut left empty in Configure.
 
 ### 48.4 The unlock gate (server side, `createGate` in `s660-ha.js`)
 

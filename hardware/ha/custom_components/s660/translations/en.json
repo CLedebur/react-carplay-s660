@@ -3,11 +3,29 @@
     "step": {
       "user": {
         "title": "S660 head unit",
-        "description": "Imports drive statistics that the car sends on the MQTT topic s660/backfill. The MQTT integration must be set up first."
+        "description": "Imports drive statistics the car sends on s660/backfill, and runs the automations you pick for the car's three shortcuts (Configure). The MQTT integration must be set up first."
       }
     },
     "abort": {
       "single_instance_allowed": "The S660 integration is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "S660 shortcuts",
+        "description": "Pick the automation each shortcut in the car runs. The car only says which shortcut was held; what it runs is chosen here. The automation's actions run straight away (its own triggers and conditions are skipped), and the car shows Sent when it has started. Leave a shortcut empty to run nothing, or to answer it with an automation of your own.",
+        "data": {
+          "shortcut_1": "Shortcut 1",
+          "shortcut_2": "Shortcut 2",
+          "shortcut_3": "Shortcut 3"
+        },
+        "data_description": {
+          "shortcut_1": "Held for 3 seconds in the car (\"First button\" continuously pressed).",
+          "shortcut_2": "\"Second button\" continuously pressed.",
+          "shortcut_3": "\"Third button\" continuously pressed."
+        }
+      }
     }
   }
 }
