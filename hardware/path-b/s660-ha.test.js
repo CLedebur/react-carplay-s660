@@ -129,6 +129,21 @@ test('shortcuts: odd messages are trimmed or read as nothing picked', () => {
   assert.strictEqual(ha.parseShortcuts(JSON.stringify({ 1: { entity_id: 'a', name: 'n'.repeat(500) } }))[0].name.length, 100)
 })
 
+test('hold time: only the offered choices are saved; anything else is 3 s', () => {
+  const file = tmpFile()
+  configured(file)
+  assert.strictEqual(ha.readConfig(file).holdMs, 3000, 'default')
+  for (const ms of ha.HOLD_CHOICES) assert.strictEqual(ha.writeConfig({ holdMs: ms }, file).holdMs, ms)
+  assert.strictEqual(ha.readConfig(file).holdMs, 3000, 'the last choice, 3 s, is kept')
+  ha.writeConfig({ holdMs: 0 }, file)
+  assert.strictEqual(ha.readConfig(file).holdMs, 0, 'Instant is kept, not read as "missing"')
+  for (const bad of [500, 10000, -1, NaN, 'x', null, '', ' ', '1e3', true]) assert.strictEqual(ha.writeConfig({ holdMs: bad }, file).holdMs, 3000)
+  assert.strictEqual(ha.writeConfig({ holdMs: '1500' }, file).holdMs, 1500, "the form's digits")
+  assert.strictEqual(ha.writeConfig({ labels: ['A'] }, file).holdMs, 1500, 'a save without it keeps it')
+  const h = ha.createHomeAssistant({ connect: fakeMqtt().connect, configFile: file })
+  assert.strictEqual(h.status().holdMs, 1500)
+})
+
 test('not configured: no connection at all', () => {
   const m = fakeMqtt()
   const h = ha.createHomeAssistant({ connect: m.connect, configFile: tmpFile() })

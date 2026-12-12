@@ -8,7 +8,7 @@ import { vehicleDemo } from './useVehicle'
 import { initialGearPopup, stepGearPopup } from './gearPopup'
 import { initialVsaPopup, stepVsaPopup } from './vsaPopup'
 import { ACCENTS, accentOf, accentStyle } from './accent'
-import { HA_HOLD_MS, NetBusy, PinNotice, PowerNotice } from './useHeadUnit'
+import { haHoldMs, NetBusy, PinNotice, PowerNotice } from './useHeadUnit'
 import { HaNotice, HaResult, HaState } from './useHomeAssistant'
 import { NetRules } from './useNetRules'
 import { NetworkInfo } from './useNetwork'
@@ -631,9 +631,9 @@ const haLine = (ha: HaState, n: HaShortcut, notice: HaNotice | null): { text: st
 }
 
 // The Home Assistant row, above the panels and in smaller text. The button fills left to right while held, like
-// Reload CarPlay (3 s here).
+// Reload CarPlay (3 s unless the web page chose another hold time; Instant shows no fill).
 const HaRow = ({ focus, ha, holding, notice }: { focus: FocusId; ha: HaState; holding: HoldAction | null; notice: HaNotice | null }) => (
-  <div className="bar3" style={{ ['--hold' as string]: `${HA_HOLD_MS / 1000}s` }}>
+  <div className="bar3" style={{ ['--hold' as string]: `${haHoldMs(ha.holdMs) / 1000}s` }}>
     {([1, 2, 3] as HaShortcut[]).map(n => {
       const line = haLine(ha, n, notice)
       const locked = !ha.gate?.unlocked
