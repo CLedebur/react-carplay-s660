@@ -22,8 +22,8 @@ The car reaches the broker one of two ways (chosen on the unit's web page, Home 
 The web page has the whole setup as numbered steps. This README is the same, with more detail.
 
 ```
-car (Pi) --wss--> Cloudflare (Access: service token) --tunnel--> Mosquitto add-on :1884
-car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto add-on :1883
+car (Pi) --wss--> Cloudflare (Access: service token) --tunnel--> Mosquitto app :1884
+car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto app :1883
                                                                       |
                                                     Home Assistant MQTT integration
                                                                       |
@@ -42,30 +42,34 @@ car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto add-on
 
 Do these in order.
 
-### 1. Mosquitto add-on: a user for the car
+### 1. Mosquitto broker app: a user for the car
 
-1. Open **Settings > Add-ons > Mosquitto broker > Configuration**.
-2. Add a login under `logins`:
+Home Assistant now calls add-ons **apps** (Settings > Apps).
 
-   ```yaml
-   logins:
-     - username: s660
-       password: <a long random password>
-   ```
+1. Open **Settings > Apps > Mosquitto broker**, **Configuration** tab.
+2. In the **Options** card, under **Logins**, select **Add**. Username `s660`, a long
+   random password, **password_pre_hashed** off. Select **Add**.
+3. In the same card, open **Customize**: switch **active** on, keep **folder** `mosquitto`.
+4. Select **Save** at the bottom of the Options card. Do not restart yet.
 
-   Use an add-on login, not a Home Assistant user. A Home Assistant user can also
-   log in to Home Assistant itself.
-3. Turn on `customize`:
+The same options as YAML (⋮ menu of the Options card > **Edit in YAML**):
 
-   ```yaml
-   customize:
-     active: true
-     folder: mosquitto
-   ```
+```yaml
+logins:
+  - username: s660
+    password: <a long random password>
+customize:
+  active: true
+  folder: mosquitto
+```
 
-4. Save. Do not restart yet.
+Use this app login, **not** a Home Assistant user. The app's own documentation now
+recommends a Home Assistant user (Settings > People > Users). For the car that is
+wrong: a Home Assistant user can also log in to Home Assistant and control every
+device. The app login can log in to MQTT only. `homeassistant` and `addons` are
+reserved user names.
 
-### 2. Mosquitto add-on: the ACL
+### 2. Mosquitto broker app: the ACL
 
 1. Create `/share/mosquitto/acl.conf` with one line:
 
@@ -93,10 +97,10 @@ Do these in order.
    access for these two users. Without them, MQTT in Home Assistant stops working.
 3. Once an ACL file exists, any user not in it gets no topics at all. If you have
    other MQTT clients (Zigbee2MQTT, ESPHome and so on), add a `user` block for each.
-4. Restart the Mosquitto add-on.
+4. Restart the Mosquitto broker app (Info tab > Restart) and read its Log tab.
 5. Check that your existing MQTT devices still update in Home Assistant.
 
-The `/share` folder is reachable with the Samba add-on, or the SSH add-on at `/share`.
+The `/share` folder is reachable over the Samba share, or with the SSH app at `/share`.
 
 ### 3. Cloudflare Tunnel and Access (optional)
 
@@ -106,10 +110,10 @@ Skip this step if the car reaches Home Assistant over WireGuard instead: see "3b
 2. Add a public hostname:
    - Hostname: `mqtt.ledebur.pt`
    - Service type: `HTTP`
-   - URL: `core-mosquitto:1884` if cloudflared runs as a Home Assistant add-on.
+   - URL: `core-mosquitto:1884` if cloudflared runs as a Home Assistant app.
      Otherwise use `<Home Assistant IP>:1884`.
 
-   Port 1884 is the add-on's WebSocket listener. Cloudflare passes WebSockets through
+   Port 1884 is the app's WebSocket listener. Cloudflare passes WebSockets through
    on its own. TLS ends at Cloudflare, so the car uses `wss://mqtt.ledebur.pt`.
 3. In **Access > Service credentials > Service Tokens**, create a token named `s660-car`.
    Copy the Client ID and Client Secret now. The secret is shown only once.
@@ -144,7 +148,7 @@ network. If the broker has a TLS certificate, `mqtts://<address>:8883` is encryp
 
 1. Make sure the **MQTT** integration is already set up in Home Assistant.
 2. Copy the folder `custom_components/s660` from this repo to
-   `/config/custom_components/s660` on Home Assistant. Use the Samba or SSH add-on.
+   `/config/custom_components/s660` on Home Assistant. Use the Samba share or the SSH app.
 3. Restart Home Assistant.
 4. Open **Settings > Devices & services > Add integration** and add **S660 head unit**.
    There is nothing to fill in.
@@ -303,8 +307,8 @@ connections, but a connection that is already open can stay up until the broker 
 
 1. **Revoke the Cloudflare service token** (if you use Cloudflare). Zero Trust > Access > Service credentials >
    Service Tokens > `s660-car` > Revoke (or Delete).
-2. **Change the Mosquitto password.** Add-ons > Mosquitto broker > Configuration: give
-   `s660` a new password. Save, then restart the add-on. The restart drops every open
+2. **Change the Mosquitto password.** Apps > Mosquitto broker > Configuration: give
+   `s660` a new password. Save, then restart the app. The restart drops every open
    connection.
 3. Optional: turn off the three shortcut automations until the new unit is set up.
 4. Check what the thief could have changed. The ACL limits it to `s660/...` topics and

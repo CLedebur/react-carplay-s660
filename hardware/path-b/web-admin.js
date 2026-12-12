@@ -805,26 +805,26 @@ actions:
   const haGuide = (c, configured) => `<details class="card guide"${configured ? '' : ' open'}><summary>Step-by-step setup</summary>
 <p>Do the steps in this order. Steps 1 to 5 are in Home Assistant (and Cloudflare or WireGuard); step 6 is on this page; steps 7 to 9 check that it works.</p>
 <h3>1. What you need</h3>
-<ul><li>Home Assistant with the <b>Mosquitto broker</b> add-on installed and started, and the <b>MQTT</b> integration set up (Settings &gt; Devices &amp; services). Home Assistant offers MQTT by itself once the add-on runs.</li>
+<ul><li>Home Assistant with the <b>Mosquitto broker</b> app installed and started (<b>Settings &gt; Apps &gt; Install app</b>; older versions call apps "add-ons"), and the <b>MQTT</b> integration set up. Once the app runs, MQTT shows as a discovered integration at the top of <b>Settings &gt; Devices &amp; services</b>: select it and submit.</li>
 <li>A way for the car to reach the broker: <b>Cloudflare Tunnel</b> (works on any connection) or <b>WireGuard</b> (the VPN page on this unit). Step 4 explains both.</li>
 <li>The fixed PIN on this unit. You set it already: it unlocks the shortcuts when the engine or your phone is missing, and it logs in to this web interface.</li></ul>
 <h3>2. Make the car's MQTT login</h3>
-<ol><li>In Home Assistant, open <b>Settings &gt; Add-ons &gt; Mosquitto broker &gt; Configuration</b>.</li>
-<li>Under <code>logins</code>, add a user for the car with a long random password:<pre>logins:
-  - username: s660
-    password: (a long random password)</pre></li>
-<li>Use this add-on login, not a Home Assistant user: a Home Assistant user can also log in to Home Assistant itself.</li>
-<li>Set <code>customize</code> to <code>active: true</code> and <code>folder: mosquitto</code>. Save. Do not restart yet.</li></ol>
+<ol><li>In Home Assistant, open <b>Settings &gt; Apps &gt; Mosquitto broker</b> and select the <b>Configuration</b> tab.</li>
+<li>In the <b>Options</b> card, under <b>Logins</b>, select <b>Add</b>. Type <code>s660</code> as the <b>username</b> and a long random <b>password</b>. Leave <b>password_pre_hashed</b> off. Select <b>Add</b>.</li>
+<li>Lower in the same card, open <b>Customize</b>. Switch <b>active</b> on. Keep <b>folder</b> as <code>mosquitto</code>.</li>
+<li>Select <b>Save</b> at the bottom of the Options card. Do not restart yet.</li>
+<li><b>Do not use a Home Assistant user for the car</b>, even though the app's documentation suggests one (Settings &gt; People). A Home Assistant user can also log in to Home Assistant and switch every device in the house. This app login can log in to MQTT only.</li>
+<li>The user names <code>homeassistant</code> and <code>addons</code> are reserved: do not use them.</li></ol>
 <h3>3. Limit the login to the car's own topics (ACL)</h3>
-<ol><li>Open the <code>/share</code> folder (Samba or SSH add-on). Make the folder <code>/share/mosquitto</code>.</li>
+<ol><li>Open the <code>/share</code> folder (the Samba share or SSH app). Make the folder <code>/share/mosquitto</code>.</li>
 <li>Make the file <code>/share/mosquitto/acl.conf</code> with this line:<pre>acl_file /share/mosquitto/accesscontrollist</pre></li>
 <li>Make the file <code>/share/mosquitto/accesscontrollist</code>:<pre>${esc(HA_ACL)}</pre></li>
 <li>Keep the <code>addons</code> and <code>homeassistant</code> blocks: without them MQTT in Home Assistant stops working. If you have other MQTT devices (Zigbee2MQTT, ESPHome and so on), add a <code>user</code> block for each one too: a login that is not in this file gets no topics.</li>
-<li>Restart the Mosquitto add-on. Check that your other MQTT devices still update.</li></ol>
+<li>Restart the Mosquitto broker app (<b>Info</b> tab &gt; <b>Restart</b>) and look at its <b>Log</b> tab for errors. Check that your other MQTT devices still update.</li></ol>
 <p class="dim">With this ACL a stolen car login can only send car data and the three shortcut presses. It can never switch anything else in your house.</p>
 <h3>4. Let the car reach the broker: choose one way</h3>
 <p><b>Way A: Cloudflare Tunnel</b> <span class="dim">(optional; works on any Wi-Fi and on the phone's tethering, with no VPN)</span></p>
-<ol><li>In <b>Cloudflare Zero Trust &gt; Networks &gt; Tunnels</b>, open your tunnel and add a public hostname, for example <code>mqtt.example.org</code>. Service type <b>HTTP</b>, URL <code>core-mosquitto:1884</code> (if cloudflared runs as a Home Assistant add-on) or <code>(Home Assistant's address):1884</code>. Port 1884 is the broker's WebSocket port.</li>
+<ol><li>In <b>Cloudflare Zero Trust &gt; Networks &gt; Tunnels</b>, open your tunnel and add a public hostname, for example <code>mqtt.example.org</code>. Service type <b>HTTP</b>, URL <code>core-mosquitto:1884</code> (if cloudflared runs as a Home Assistant app) or <code>(Home Assistant's address):1884</code>. Port 1884 is the broker's WebSocket port.</li>
 <li>In <b>Access &gt; Service credentials &gt; Service Tokens</b>, make a token named <code>s660-car</code>. Copy the Client ID and the Client Secret now: Cloudflare shows the secret only once. Note the expiry date.</li>
 <li>In <b>Access &gt; Applications</b>, add a <b>Self-hosted</b> application for that hostname with one policy: Action <b>Service Auth</b>, Include <b>Service Token</b> = <code>s660-car</code>. Add no other policy: a login page would block the car.</li>
 <li>On this page: choose <b>Through Cloudflare Tunnel</b>, address <code>wss://mqtt.example.org</code>, and fill in the token.</li></ol>
@@ -835,7 +835,7 @@ actions:
 <li>On this page: choose <b>Directly</b>, address <code>mqtt://(Home Assistant's address):1883</code>, for example <code>mqtt://192.168.1.10:1883</code>. Leave the Cloudflare fields out.</li></ol>
 <p class="dim"><code>mqtt://</code> is not encrypted. Over WireGuard the tunnel encrypts it, and at home it stays on your own network. Do not use a plain <code>mqtt://</code> address that crosses the internet without the VPN. If your broker has a TLS certificate, <code>mqtts://(address):8883</code> is encrypted on its own.</p>
 <h3>5. Install the S660 integration (drive history)</h3>
-<ol><li>Copy the folder <code>custom_components/s660</code> from <a href="${HA_REPO}">hardware/ha in the project</a> to <code>/config/custom_components/s660</code> in Home Assistant (Samba or SSH add-on).</li>
+<ol><li>Copy the folder <code>custom_components/s660</code> from <a href="${HA_REPO}">hardware/ha in the project</a> to <code>/config/custom_components/s660</code> in Home Assistant (the Samba share or SSH app).</li>
 <li>Restart Home Assistant.</li>
 <li>Open <b>Settings &gt; Devices &amp; services &gt; Add integration</b>, find <b>S660 head unit</b> and add it. There is nothing to fill in.</li></ol>
 <p class="dim">Without it the live data and the shortcuts still work, but the hours the car was out of reach do not arrive in Home Assistant's history. The car keeps them until the integration says they are saved.</p>
@@ -861,7 +861,7 @@ actions:
 <li>The button shows <b>Sent ✓</b> when Home Assistant answered. <b>No connection · not sent</b> means nothing was sent: the command never waits to be sent later.</li>
 <li>If the engine is off or the phone is not found, the shortcut shows a lock. Push it to type the fixed PIN.</li></ol>
 <h3>If the unit is stolen</h3>
-<ol><li>Change the <code>s660</code> password in the Mosquitto add-on and restart the add-on. This drops the car's connection.</li>
+<ol><li>Change the <code>s660</code> password in the Mosquitto broker app's configuration and restart the app. This drops the car's connection.</li>
 <li>If you use Cloudflare: revoke the <code>s660-car</code> service token too.</li>
 <li>The car never had a Home Assistant token, so nothing else needs to change.</li></ol>
 </details>`
