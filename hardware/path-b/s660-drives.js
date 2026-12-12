@@ -5,6 +5,8 @@
 // A summary takes a pass over the whole candump log (tens to hundreds of MB), so it runs in its own `nice`
 // process (`node s660-drives.js LOG [JSONL]`, which prints the JSON), one at a time, and is kept in
 // SUMMARY_DIR so each log is read once. The decoding is s660-can.js's own, so the numbers match the panel.
+// Finished drives are also summarised in the background (`background()`, started by s660-api.js), during a later
+// drive too: the pass runs at the lowest CPU and disk priority, so CarPlay and the recorder come first.
 'use strict'
 const fs = require('fs')
 const os = require('os')
@@ -16,7 +18,7 @@ const { decode, parseLine, dtcList, IDS } = require('./s660-can')
 const DRIVES_DIR = process.env.S660_DRIVES_DIR || '/persist/can/drives'
 const SUMMARY_DIR =
   process.env.S660_SUMMARY_DIR || (fs.existsSync('/persist/ui') ? '/persist/ui/drives' : path.join(os.homedir(), '.s660-drive-summaries'))
-const VERSION = 1 // bump when the summary changes, so old ones are worked out again
+const VERSION = 2 // bump when the summary changes, so old ones are worked out again (2: clock jumps removed)
 const NAME = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)(\d\d)-[0-9a-f]{4}-(listen|engine)$/
 const STEP_MS = 200 // the stats look at the bus this often
 const SERIES_MS = 1000 // one trace point a second
@@ -24,7 +26,15 @@ const MOVING_KMH = 3
 const ACTIVE_MS = 30 * 1000 // a log written to this recently is still being recorded
 const G_AVERAGE = 5 // the peak G is of a 1 s average (5 steps), not of one noisy sample
 const RUNNING_RPM = 300
-const STALL_MOVING_MS = 2000 // an engine that stops within this long of the car moving stalled; a key-off comes later
+const BACKGROUND_FIRST_MS = 2 * 60 * 1000 // the first background look, out of the way of the boot
+const BACKGROUND_EVERY_MS = 5 * 60 * 1000
+const STALL_MOVING_MS = 2000
+// The Pi has no battery clock: it boots on the last saved time and jumps when it reaches a time server, often in the
+// middle of a drive (2026-12-04: a day forward, so an 8-minute drive read 23 h 22 min). A recording only stays open
+// while the bus is busy (the recorder ends it after 10 s of quiet), so a gap this long between two frames, or any step
+// back, is the clock moving, not time passing: it is taken out, and the times are moved onto the corrected clock.
+const JUMP_MS = 30 * 1000
+const BACK_MS = 2 * 1000 // an engine that stops within this long of the car moving stalled; a key-off comes later
 
 const WANTED = new Set(IDS)
 
@@ -99,13 +109,18 @@ const summariseLog = async logPath => {
     }
   }
 
+  let shift = 0 // the clock's jumps so far; t is the raw time less this, so it runs on without them
+  let prevRaw = null
   const lines = readline.createInterface({ input: fs.createReadStream(logPath), crlfDelay: Infinity })
   for await (const line of lines) {
     const close = line.indexOf(')')
     if (line[0] !== '(' || close < 0) continue
     const p = parseLine(line)
     if (!p || !WANTED.has(p[0])) continue
-    const t = parseFloat(line.slice(1, close)) * 1000
+    const raw = parseFloat(line.slice(1, close)) * 1000
+    if (prevRaw !== null && (raw - prevRaw > JUMP_MS || raw - prevRaw < -BACK_MS)) shift += raw - prevRaw
+    prevRaw = raw
+    const t = raw - shift
     if (s.start === null) {
       s.start = t
       nextStep = t
@@ -129,6 +144,12 @@ const summariseLog = async logPath => {
       nextStep += STEP_MS
     }
   }
+  // The end is on the clock as last corrected; the start moves with it, so the drive is placed at its real time.
+  if (s.start !== null) {
+    s.start += shift
+    s.end += shift
+  }
+  s.clockJumpS = Math.round(shift / 1000)
   for (const k of ['distanceKm', 'movingS']) s[k] = Math.round(s[k] * 100) / 100
   for (const g in s.gearS) s.gearS[g] = Math.round(s.gearS[g])
   for (const k in s.max) if (typeof s.max[k] === 'number') s.max[k] = Math.round(s.max[k] * 100) / 100
@@ -171,9 +192,13 @@ const summarise = async (logPath, jsonlPath) => ({
 })
 
 // ---- the list and the cache, for web-admin.js
+const two = n => String(n).padStart(2, '0')
+const stamp = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
 const createDrives = ({ recordingFile = () => null } = {}) => {
   let busy = null // the name being summarised
   const queue = []
+  const failed = new Set() // logs whose summary failed: the background pass leaves them (a page visit still retries)
+  const idleIo = fs.existsSync('/usr/bin/ionice')
 
   const cachePath = name => path.join(SUMMARY_DIR, `${name}.json`)
   const readCache = name => {
@@ -203,9 +228,13 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
           st = fs.statSync(path.join(DRIVES_DIR, f))
         } catch {}
         const recording = (rec && path.basename(rec) === f) || (st && Date.now() - st.mtimeMs < ACTIVE_MS)
-        return { name, mode, when: `${y}-${mo}-${d} ${h}:${mi}:${se}`, bytes: st ? st.size : 0, recording: !!recording, summary: recording ? null : readCache(name) }
+        const summary = recording ? null : readCache(name)
+        // The file name has the start as the clock read it; a summary that found a jump knows the real one.
+        const fixed = summary && summary.clockJumpS && summary.start !== null ? new Date(summary.start) : null
+        const when = fixed ? stamp(fixed) : `${y}-${mo}-${d} ${h}:${mi}:${se}`
+        return { name, mode, when, at: when, clockJumpS: summary ? summary.clockJumpS || 0 : 0, bytes: st ? st.size : 0, recording: !!recording, summary }
       })
-      .sort((a, b) => (a.name < b.name ? 1 : -1))
+      .sort((a, b) => (a.at < b.at || (a.at === b.at && a.name < b.name) ? 1 : -1))
   }
 
   const pump = () => {
@@ -215,7 +244,10 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
     busy = name
     const log = path.join(DRIVES_DIR, `${name}.log`)
     const jsonl = path.join(DRIVES_DIR, `${name}.jsonl`)
-    execFile('nice', ['-n', '19', process.execPath, __filename, log, jsonl], { timeout: 15 * 60 * 1000, maxBuffer: 64 << 20 }, (err, out) => {
+    // Lowest CPU priority, and (where ionice is) disk reads only when nothing else wants the disk.
+    const cmd = [...(idleIo ? ['ionice', '-c3'] : []), 'nice', '-n', '19', process.execPath, __filename, log, jsonl]
+    execFile(cmd[0], cmd.slice(1), { timeout: 15 * 60 * 1000, maxBuffer: 64 << 20 }, (err, out) => {
+      if (err) failed.add(name)
       if (!err) {
         try {
           fs.mkdirSync(SUMMARY_DIR, { recursive: true })
@@ -242,9 +274,30 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
     } catch {}
   }
 
+  // Every few minutes: queue every finished drive that has no summary yet, newest first.
+  let bgTimer = null
+  const backgroundPass = () => {
+    const all = list()
+    if (!all) return
+    prune(new Set(all.map(d => d.name)))
+    const todo = all.filter(d => !d.recording && !d.summary && !failed.has(d.name)).map(d => d.name)
+    if (todo.length) want(todo)
+  }
+  const background = () => {
+    if (bgTimer) return
+    bgTimer = setTimeout(function again() {
+      try {
+        backgroundPass()
+      } catch {}
+      bgTimer = setTimeout(again, BACKGROUND_EVERY_MS)
+      bgTimer.unref()
+    }, BACKGROUND_FIRST_MS)
+    bgTimer.unref()
+  }
+
   const get = name => (NAME.test(name) ? (list() || []).find(d => d.name === name) || null : null)
 
-  return { list, want, prune, get, working: () => busy, waiting: () => queue.length }
+  return { list, want, prune, get, background, backgroundPass, working: () => busy, waiting: () => queue.length }
 }
 
 module.exports = { createDrives, summarise, NAME }

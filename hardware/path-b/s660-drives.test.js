@@ -33,6 +33,25 @@ test('a recording is summed up: distance, peaks, interventions, a 1 s trace', as
   assert.strictEqual(s.requests, null) // a listen-only recording has no request log
 })
 
+test('a clock jump mid-drive is taken out, and the drive is placed at its real time', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's660-drives-'))
+  const log = path.join(dir, 'x.log')
+  const DAY = 86400
+  const lines = []
+  // 10 s on the old clock, then the time server moves it a day on, then 10 s more
+  for (let ms = 0; ms <= 20000; ms += 20) {
+    const t = (1000 + ms / 1000 + (ms > 10000 ? DAY : 0)).toFixed(6)
+    lines.push(`(${t}) can0 1D0#${wheels(36)}`, `(${t}) can0 1DC#0007D000`)
+  }
+  fs.writeFileSync(log, lines.join('\n') + '\n')
+  const s = await summarise(log, null)
+  assert.strictEqual(s.clockJumpS, DAY)
+  assert.ok(Math.abs((s.end - s.start) / 1000 - 20) < 0.1, `length ${(s.end - s.start) / 1000} s`)
+  assert.strictEqual(s.end, (1000 + 20 + DAY) * 1000) // the end, on the corrected clock
+  assert.ok(Math.abs(s.distanceKm - 0.2) < 0.005, `distance ${s.distanceKm}`)
+  assert.ok(s.series.length <= 22, `trace ${s.series.length} points`)
+})
+
 test('the list reads names, newest first, and refuses anything else', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's660-drives-'))
   for (const f of ['2026-11-03-113640-4a12-engine.log', '2026-11-02-111500-abcd-listen.log', 'notes.txt', '../x.log']) {

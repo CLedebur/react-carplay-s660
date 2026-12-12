@@ -557,6 +557,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
     return page(
       'Drive',
       `<h1>${esc(d.when)} <small class="dim">${d.mode === 'engine' ? 'with engine data' : 'listen only'}</small></h1>
+${d.clockJumpS ? `<p class="dim">The unit's clock was corrected by ${esc(fmtDuration(Math.abs(d.clockJumpS)))} during this drive (it has no battery clock, so it starts on the last saved time). The date and the times here are corrected.</p>` : ''}
 <p><a href="/drives">← All drives</a></p>
 <div class="grid"><div><h2>Trip</h2><table>
 ${row('Length', fmtDuration((sm.end - sm.start) / 1000))}${row('Moving', fmtDuration(sm.movingS))}

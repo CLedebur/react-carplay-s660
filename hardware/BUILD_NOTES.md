@@ -3157,6 +3157,23 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
   deletes the old one and renames the new one to its name. Tested live with a dummy profile (`web-admin.test.js`
   covers the conversion).
 
+### 46.4a Drive summaries: worked out in the background, and clock jumps removed (2026-12-12)
+
+- **Background:** `s660-drives.js` `background()` (started by `s660-api.js`) looks 2 min after the server starts and
+  then every 5 min, and queues every finished drive with no summary, newest first. A summary that fails is not retried
+  in the background (opening the drive's page still retries). The worker runs under `ionice -c3 nice -n 19`, so it is
+  fine during a later drive. On the first live run it summarised 27 waiting drives within seconds.
+- **Clock jumps:** the drive of 2026-12-04 11:58 showed **23 h 22 min**. It was really 7.7 min on **12-05 11:13**: the
+  Pi has no battery clock, so it booted on the last saved time (12-04 11:58), stayed offline for the first 7 min, and
+  timesyncd jumped it a day forward at 11:20:58, mid-drive. The 22 empty hours in the log were the jump, not time
+  passing (the journal of that boot has no entries in between). Because the recorder ends a file after 10 s of a quiet
+  bus, any gap over 30 s between frames (or any step back over 2 s) inside one log is now treated as the clock moving:
+  it is taken out of every figure, the start and end are moved onto the corrected clock, and the Drives list shows
+  and sorts by the corrected date. The drive page says when a correction was made. `VERSION` went to 2, so every
+  summary is worked out again in the background.
+- Ending a drive when the engine stops was considered and not done: that drive had the engine running on both sides of
+  the jump, so it would not have helped.
+
 ### 46.5 Not yet verified in the car
 
 The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the

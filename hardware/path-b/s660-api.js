@@ -380,6 +380,7 @@ const writeSettings = patch => {
 // The Vehicle panel's data: the bus, the recorder's engine poll and the battery.
 const vehicleData = () => ({ ...(vehicle ? vehicle.snapshot() : { live: false }), ...engineData(driveLogState(), Date.now() / 1000), ...battery() })
 const drives = createDrives ? createDrives({ recordingFile: () => driveLogState()?.file || null }) : null
+if (drives) drives.background() // finished drives are summarised without waiting for the Drives page
 const webAdmin = createWebAdmin({ stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives })
 const netRules = netRulesMod ? netRulesMod.createNetRules({ vehicle, webAdmin, nmRows }) : null
 if (netRules) {
