@@ -64,6 +64,7 @@ const defaults = () => ({
   cfSecret: '', // ... and secret
   cfExpires: null, // YYYY-MM-DD, shown on the web page so the token does not run out unnoticed
   labels: ['Shortcut 1', 'Shortcut 2', 'Shortcut 3'],
+  holdMs: 3000, // how long the knob is held on a shortcut before it is sent (HOLD_CHOICES)
 })
 
 const readConfig = (file = CONFIG_FILE) => {
@@ -72,10 +73,19 @@ const readConfig = (file = CONFIG_FILE) => {
     const c = { ...defaults(), ...f }
     if (!ROUTES.includes(c.route)) c.route = 'cloudflare'
     c.labels = defaults().labels.map((l, i) => (Array.isArray(f.labels) && typeof f.labels[i] === 'string' && f.labels[i].trim()) || l)
+    c.holdMs = holdOf(f.holdMs)
     return c
   } catch {
     return defaults()
   }
+}
+
+// The hold times the web page offers. 0 is "Instant": the push itself sends it.
+const HOLD_CHOICES = [0, 1000, 1500, 2000, 2500, 3000]
+// Only a real number (or the form's digits) counts: Number(null) and Number('') are 0, which would quietly mean Instant.
+const holdOf = v => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : NaN
+  return HOLD_CHOICES.includes(n) ? n : defaults().holdMs
 }
 
 const SECRETS = ['password', 'cfSecret']
@@ -93,6 +103,7 @@ const writeConfig = (changes, file = CONFIG_FILE) => {
   if (next.url && next.route === 'direct' && !/^(mqtts?|wss?):\/\/[^\s/]+/i.test(next.url))
     throw new Error('The broker address must start with mqtt://, mqtts://, ws:// or wss://')
   next.labels = defaults().labels.map((l, i) => String((next.labels || [])[i] || l).trim().slice(0, 24) || l)
+  next.holdMs = changes.holdMs === undefined ? old.holdMs : holdOf(changes.holdMs) // left out: keep the saved one
   const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 })
   fs.renameSync(tmp, file)
@@ -449,6 +460,7 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
       connectedSince,
       lastError,
       labels: cfg.labels,
+      holdMs: cfg.holdMs,
       runs,
       route: cfg.route,
       encrypted: isEncrypted(cfg.url),
@@ -663,6 +675,7 @@ module.exports = {
   isEncrypted,
   parseShortcuts,
   ROUTES,
+  HOLD_CHOICES,
   discoveryMessages,
   stateFrom,
   mergeHours,

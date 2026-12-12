@@ -18,6 +18,7 @@ export interface HaView {
   shown: boolean // set up on the web interface: the row is there
   unlocked: boolean // engine + phone, or the PIN
   pinAvailable: boolean // a fixed PIN is set and not blocked after too many wrong tries
+  holdMs?: number // how long the knob is held on a shortcut (web page; 0 = Instant). Missing: HA_HOLD_MS
 }
 export const HA_HIDDEN: HaView = { shown: false, unlocked: false, pinAvailable: false }
 

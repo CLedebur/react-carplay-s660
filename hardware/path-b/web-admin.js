@@ -1036,6 +1036,10 @@ ${[0, 1, 2].map(i => {
       : `<b>${esc(r.name)}</b> <span class="dim">(${esc(r.entityId)})</span>`
   return `<div class="sc">${input(`label${i + 1}`, `Shortcut ${i + 1}: name in the car`, c.labels[i], `maxlength="24" placeholder="${['Garage', 'Porch light', 'Arriving home'][i]}"`)}<p class="runs">Runs in Home Assistant: ${runs}</p></div>`
 }).join('')}
+<label for="holdMs">Hold the knob for</label><select id="holdMs" name="holdMs">${(homeAssistant.mod.HOLD_CHOICES || [3000])
+  .map(ms => `<option value="${ms}"${ms === c.holdMs ? ' selected' : ''}>${ms === 0 ? 'Instant' : `${ms / 1000} second${ms === 1000 ? '' : 's'}`}</option>`)
+  .join('')}</select>
+<p class="dim">How long you hold the knob on a shortcut before it runs. The button fills up while you hold; let go early and nothing happens. With <b>Instant</b>, one push runs it straight away, so a slip of the knob can open the garage.</p>
 <p><button>Save and connect</button> <span class="dim">The password and secret are sent to the unit: save them over your home Wi-Fi, not a public network.</span></p></form>
 <script>function haCopy(b){var t=b.closest('.blk').querySelector('pre').textContent,a=document.createElement('textarea'),ok=false;a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{ok=document.execCommand('copy')}catch(e){}a.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t);b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},2000)}
 function haRoute(){var cf=document.querySelector('input[name=route][value=cloudflare]').checked;document.getElementById('cfbox').hidden=!cf;var u=document.getElementById('url');u.placeholder=cf?'wss://mqtt.example.org':'mqtt://192.168.1.10:1883';document.getElementById('urlhint').textContent=cf?'(wss://, your Cloudflare hostname)':'(mqtt://, mqtts://, ws:// or wss://, Home Assistant’s address)'}haRoute()</script>
@@ -1429,6 +1433,7 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
           cfSecret: f.get('cfSecret') === KEPT ? undefined : f.get('cfSecret') || undefined,
           cfExpires,
           labels: [1, 2, 3].map(i => f.get(`label${i}`) || ''),
+          holdMs: f.get('holdMs'), // the select's digits; s660-ha.js checks them against HOLD_CHOICES
         })
       } catch (err) {
         return redirect(res, '/ha', String(err.message || err))

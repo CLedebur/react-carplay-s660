@@ -20,6 +20,7 @@ export interface HaState {
   configured: boolean
   connected: boolean
   labels: string[]
+  holdMs?: number // chosen on the web page's Home Assistant page; 0 = Instant
   gate: HaGate | null
 }
 // What a held shortcut came to: shown on its button for a few seconds.
@@ -75,7 +76,9 @@ export const unlockHa = async (pin: string): Promise<string | null> => {
 }
 
 export const haView = (s: HaState): HaView =>
-  !s.configured || !s.gate ? HA_HIDDEN : { shown: true, unlocked: s.gate.unlocked, pinAvailable: s.gate.pinAvailable }
+  !s.configured || !s.gate
+    ? HA_HIDDEN
+    : { shown: true, unlocked: s.gate.unlocked, pinAvailable: s.gate.pinAvailable, holdMs: s.holdMs }
 
 // Polled fast while the switcher (or the HA PIN entry) is up, slowly otherwise: the slow poll only has to notice
 // that Home Assistant was set up, to show the row at all.

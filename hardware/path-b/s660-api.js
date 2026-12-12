@@ -406,22 +406,51 @@ if (netRules) {
   netRules.start()
 }
 
-// Home Assistant (BUILD_NOTES §48). The phone check uses the tethering profile, which NetworkManager ties to the
-// bonded phone's address and which only connects with the pairing key.
+// Home Assistant (BUILD_NOTES §48). The phone check: is the bonded iPhone here?
+// It asks for the phone's Bluetooth network service (BlueZ Network1.Connect "nap") and lets go at once. That link only
+// comes up with the pairing key, so it proves the phone is here. It does NOT ask the phone for an internet address:
+// with wireless CarPlay running the iPhone is on the dongle's Wi-Fi and its hotspot hands out none, so the full
+// tethering connection (nmcli con up) failed at "ip-config" even though the phone had answered (2026-12-12).
+// The phone's address comes from the tethering profile, so there is nothing more to set up.
 const btLinkUp = async () =>
   nmRows(await run('nmcli', ['-t', '-f', 'TYPE,STATE', 'dev'])).some(([type, state]) => type === 'bt' && state === 'connected')
-const wifiLinkUp = async () =>
-  nmRows(await run('nmcli', ['-t', '-f', 'TYPE,STATE', 'dev'])).some(([type, state]) => type === 'wifi' && state === 'connected')
+const BDADDR = /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/
+const phoneAddress = async () => {
+  const profile = (await savedConnections()).find(c => c.type === 'bluetooth')
+  if (!profile) throw new Error('no phone is set up for Bluetooth tethering yet')
+  const addr = String((await run('nmcli', ['-g', 'bluetooth.bdaddr', 'con', 'show', 'id', profile.name])) || '')
+    .trim()
+    .replace(/\\/g, '')
+    .toUpperCase()
+  if (!BDADDR.test(addr)) throw new Error('the tethering profile has no phone address')
+  return addr
+}
+const bluezNetwork = (addr, method, args = []) =>
+  new Promise((resolve, reject) =>
+    execFile(
+      'sudo',
+      ['-n', 'busctl', '--timeout=15', 'call', 'org.bluez', `/org/bluez/hci0/dev_${addr.replace(/:/g, '_')}`, 'org.bluez.Network1', method, ...args],
+      { timeout: 20000 },
+      (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out)),
+    ),
+  )
+let phoneLogged = null // log only when the answer changes, not on every switcher open
 const phoneLink = {
-  isUp: btLinkUp,
-  up: connectBluetooth,
-  // Only take the probe's link down when Wi-Fi is there: otherwise it has become the unit's way online.
-  down: async () => {
-    if (!(await wifiLinkUp())) return
-    const profile = (await savedConnections()).find(c => c.type === 'bluetooth')
-    if (profile) await run('sudo', ['-n', 'nmcli', 'con', 'down', 'id', profile.name], 15000)
-    internetCache.at = 0
+  isUp: btLinkUp, // tethering already up: the phone is here, and that link is left alone
+  up: async () => {
+    const addr = await phoneAddress()
+    try {
+      await bluezNetwork(addr, 'Connect', ['s', 'nap'])
+    } catch (err) {
+      if (phoneLogged !== 'no') console.log(`s660-ha: phone not found over Bluetooth (${err.message})`)
+      phoneLogged = 'no'
+      throw new Error('phone not found (is Bluetooth on, and the phone nearby?)')
+    }
+    bluezNetwork(addr, 'Disconnect').catch(() => {}) // the answer was all that was needed
+    if (phoneLogged !== 'yes') console.log('s660-ha: phone found over Bluetooth')
+    phoneLogged = 'yes'
   },
+  down: async () => {}, // up() never leaves a link behind
 }
 const ha = haMod ? haMod.createHomeAssistant({ vehicle, drives }) : null
 if (ha) keepForHa = name => ha.keepDrive(name)

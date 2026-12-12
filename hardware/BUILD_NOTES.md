@@ -3278,7 +3278,10 @@ Not yet judged in the car.
 
 - A row of three above the switcher's panels, in smaller text. The switcher opens on CarPlay; turning
   anticlockwise goes up into the row (Shortcut 3 first). Hidden until HA is set up.
-- **Hold the knob 3 s**: the button fills left to right like Reload CarPlay (the CSS fill now takes `--hold`).
+- **Hold the knob 3 s** by default: the button fills left to right like Reload CarPlay (the CSS fill now takes
+  `--hold`). The time is a drop-down on the web page's Home Assistant page (2026-12-12): Instant, 1, 1.5, 2, 2.5 or 3 s
+  (`holdMs` in `ha.json`, `HOLD_CHOICES`). Only those values are saved, and anything else reads as 3 s: `Number(null)`
+  is 0, so a missing value must never become Instant. Instant (0) fires on the push itself.
   Letting go early cancels. The result shows on the button for 4 s: Sent ✓, HA didn't confirm, No connection ·
   not sent, and so on.
 - **Commands are never queued.** QoS 0 (with QoS 1 the client resends an unacknowledged message after a reconnect,
@@ -3296,9 +3299,15 @@ Not yet judged in the car.
 
 Unlocked when the **engine is running** (fresh rpm ≥ 300) **and the phone is here**, or with the **fixed PIN**.
 - The phone is normally NOT connected to the Pi: checked live, `Connected: no` on Wi-Fi, because `s660-uplink` only
-  uses tethering when Wi-Fi is gone. So opening the switcher starts a **probe**: the tethering profile is brought up
-  (it only connects with the pairing key), counts for 2 minutes, and is taken down again if Wi-Fi is there. It needs
-  Personal Hotspot on.
+  uses tethering when Wi-Fi is gone. So opening the switcher starts a **probe**, which counts for 2 minutes.
+- **The probe asks only for the Bluetooth link, not for internet** (changed 2026-12-12). It was `nmcli con up` on the
+  tethering profile. On the first road test, with wireless CarPlay running, every probe failed although the phone
+  answered: bluetoothd logged `bnep0 connected`, then NetworkManager `ip-config -> failed (bluetooth-failed)`. The
+  iPhone was on the dongle's Wi-Fi, and its hotspot handed out no address. The link coming up already proves the
+  phone, because it needs the pairing key. So the probe now calls BlueZ `Network1.Connect("nap")` (`sudo busctl`),
+  then `Disconnect` at once. The address comes from the tethering profile (`nmcli -g bluetooth.bdaddr`). An
+  already-up tethering link still counts and is left alone. Answers are logged on change (`s660-ha: phone found` /
+  `not found`). Not yet known: whether the iPhone answers with Personal Hotspot off.
 - Wireless CarPlay does **not** count as the phone: Carlinkit dongles take new pairings, so a CarPlay session does not
   prove it is the owner's phone.
 - Both signals together stop a relay-attack thief (running engine, no phone).

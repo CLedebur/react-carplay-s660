@@ -25,8 +25,12 @@ import { HaNotice, pressHa, requestHaProbe, unlockHa } from './useHomeAssistant'
 
 export const MODE_HOLD_MS = 600 // hold Mode this long to open the panel switcher
 export const POWER_HOLD_MS = 1500 // hold the knob this long on Restart / Shut down
-export const HA_HOLD_MS = 3000 // ... and this long on a Home Assistant shortcut
-export const holdMs = (action: HoldAction): number => (haShortcutOf(action) ? HA_HOLD_MS : POWER_HOLD_MS)
+export const HA_HOLD_MS = 3000 // ... and this long on a Home Assistant shortcut, unless the web page chose another
+// The shortcut hold time from the web page (0 = Instant: the push sends it). Anything odd falls back to 3 s.
+export const haHoldMs = (ms: number | undefined): number =>
+  typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= HA_HOLD_MS ? ms : HA_HOLD_MS
+export const holdMs = (action: HoldAction, haMs?: number): number =>
+  haShortcutOf(action) ? haHoldMs(haMs) : POWER_HOLD_MS
 const HA_NOTICE_MS = 4000 // how long a shortcut's result stays on its button
 const SCROLL_STEP_PX = 120 // one knob click inside a read-only tab
 
@@ -165,7 +169,7 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
             setTimeout(() => setPower(null), 6000)
           },
         )
-      }, holdMs(action))
+      }, holdMs(action, haRef.current.holdMs))
     },
     [cancelHold, noteHa],
   )

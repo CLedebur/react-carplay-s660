@@ -121,8 +121,9 @@ The stack (BUILD_NOTES §8.5; the retired/shelved alternatives are §32 and §27
 - **Home Assistant** (BUILD_NOTES §48): **MQTT only, the car holds no HA token** (HA tokens cannot be scoped, and
   statistics import needs admin). MQTT through Cloudflare Tunnel (`wss://`, an Access service token) or, without Cloudflare, directly over the
   WireGuard tunnel or on the home network (`route` on the web page).
-  Three shortcuts above the switcher's panels, held 3 s, unlocked by engine running **and** the phone (a tethering
-  probe when the switcher opens; wireless CarPlay does not count), or by the fixed PIN, which HA setup requires.
+  Three shortcuts above the switcher's panels, held 3 s (or Instant to 2.5 s, chosen on the web page), unlocked by
+  engine running **and** the phone (a Bluetooth probe when the switcher opens, which needs only the link, not
+  tethering; wireless CarPlay does not count), or by the fixed PIN, which HA setup requires.
   Commands are QoS 0 and never queued. Missed history is rebuilt from the drive summaries (`hourly`) and imported by
   the integration in `hardware/ha/` as `s660:*` external statistics. Set up only on the web interface, whose Home Assistant page carries the whole setup as numbered steps.
 - **Networking:** Wi-Fi first; the phone's Bluetooth tethering is the fallback (`s660-uplink`). An idle
