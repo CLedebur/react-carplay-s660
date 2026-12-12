@@ -25,6 +25,7 @@ export type FocusId =
   | `opt:${CycleKey}`
   | 'netConnect'
   | 'webAdmin'
+  | 'webPin' // Change the web interface PIN: opens the knob's PIN entry
   | 'aspect'
   | 'aspectReset'
   | 'pane' // inside a read-only tab: the knob scrolls its page
@@ -40,7 +41,7 @@ export interface Tab<T extends TabId> {
 // The first tab of each list is the one shown when the panel opens.
 export const SETTINGS_TABS: Tab<SettingsTab>[] = [
   { id: 'status', label: 'Status', items: [] },
-  { id: 'options', label: 'Options', items: ['opt:autoRunCarplay', 'opt:units', 'opt:clock', 'opt:gearPopup', 'opt:vsaPopup', 'opt:driveLog', 'webAdmin'] },
+  { id: 'options', label: 'Options', items: ['opt:autoRunCarplay', 'opt:knobSensitivity', 'opt:units', 'opt:distanceUnits', 'opt:clock', 'opt:gearPopup', 'opt:vsaPopup', 'opt:driveLog', 'webAdmin', 'webPin'] },
   { id: 'carplay', label: 'CarPlay', items: ['opt:carplayEnabled', 'opt:handDrive', 'opt:fps', 'opt:wifiBand', 'opt:nightMode'] },
   { id: 'network', label: 'Network', items: ['netConnect'] },
   { id: 'display', label: 'Display', items: ['opt:accent', 'aspect', 'aspectReset', 'opt:carplayShape', 'opt:carplayWidth'] },
@@ -66,10 +67,33 @@ export interface UiState {
   tab: { settings: SettingsTab; vehicle: VehicleTab } // the tab each panel shows
   pattern: boolean // the full-screen aspect test pattern is up: the knob adjusts the ratio
   fine: boolean // ...in small steps
+  pin: PinEntry | null // the knob's PIN entry is up (Settings > Options > Web interface PIN)
 }
 
+// Six digits with the knob: turning picks the digit under the cursor, a push takes it and moves on, Back takes the
+// last one back (or, with none, leaves). A fixed PIN must be entered first ('current') before a new one is asked
+// for twice; with none set yet the entry starts at 'new'. 'busy' waits on the unit's answer.
+export const PIN_LENGTH = 6
+export interface PinEntry {
+  stage: 'current' | 'new' | 'confirm' | 'busy'
+  entered: string
+  digit: number // the digit under the cursor
+  current: string // what was entered at 'current', sent with the new one
+  next: string // the new PIN, while it is asked for again
+  error: string | null
+}
+export const startPin = (fixed: boolean): PinEntry => ({ stage: fixed ? 'current' : 'new', entered: '', digit: 0, current: '', next: '', error: null })
+
+// The unit's answer to a 'current' check.
+export const pinChecked = (ui: UiState, ok: boolean): UiState =>
+  !ui.pin ? ui : { ...ui, pin: ok ? { ...ui.pin, stage: 'new', entered: '', digit: 0, error: null } : { ...startPin(true), error: 'Wrong PIN. Try again, or BACK to leave.' } }
+
+// The unit's answer to the save: done closes the entry; a failure starts again.
+export const pinSaved = (ui: UiState, error: string | null, fixed: boolean): UiState =>
+  !ui.pin ? ui : error === null ? { ...ui, pin: null, focus: 'webPin' } : { ...ui, pin: { ...startPin(fixed), error } }
+
 const firstTabs = { settings: SETTINGS_TABS[0].id, vehicle: VEHICLE_TABS[0].id }
-export const initialUi: UiState = { panel: 'carplay', switcher: false, focus: 'rail:carplay', tab: firstTabs, pattern: false, fine: false }
+export const initialUi: UiState = { panel: 'carplay', switcher: false, focus: 'rail:carplay', tab: firstTabs, pattern: false, fine: false, pin: null }
 
 // Opening a panel that has tabs puts the knob on its first tab; CarPlay has none, so it stays on the rail.
 // ?view=vehicle.battery opens that panel on that tab: for screenshots of a page without the knob.
@@ -79,8 +103,9 @@ export const uiFromQuery = (search: string): UiState => {
   const ui = openPanel(panel)
   const t = tabsOf(panel).find(x => x.id === tab)
   if (!t) return ui
-  const focus: FocusId = t.id === 'display' && extra === 'picker' ? 'acc:carnivalYellow2' : `tab:${t.id}` // ?view=settings.display.picker
-  return { ...ui, focus, tab: panel === 'vehicle' ? { ...ui.tab, vehicle: t.id as VehicleTab } : { ...ui.tab, settings: t.id as SettingsTab } }
+  const focus: FocusId = t.id === 'display' && extra === 'picker' ? 'acc:carnivalYellow2' : t.id === 'options' && extra === 'pin' ? 'webPin' : `tab:${t.id}` // ?view=settings.display.picker
+  const pin = focus === 'webPin' ? { ...startPin(true), entered: '42', digit: 7 } : null // ?view=settings.options.pin
+  return { ...ui, focus, pin, tab: panel === 'vehicle' ? { ...ui.tab, vehicle: t.id as VehicleTab } : { ...ui.tab, settings: t.id as SettingsTab } }
 }
 
 export const openPanel = (panel: Panel): UiState => {
@@ -134,6 +159,12 @@ export interface NativeResult {
   cycle?: CycleKey
   // The knob was pressed on the web interface row: the caller switches it on or off.
   toggleWeb?: boolean
+  // The knob was pressed on Change PIN: the caller opens the entry (it knows whether a PIN is set).
+  openPin?: boolean
+  // The current PIN was entered: the caller asks the unit, then calls pinChecked().
+  pinCheck?: string
+  // The new PIN was entered twice: the caller saves it, then calls pinSaved().
+  pinSave?: { current: string; next: string }
   // The knob was pressed on "connect through the phone": the caller brings that link up.
   connect?: 'bluetooth'
   // The test pattern is up and the knob turned: the caller moves the glass ratio one step.
@@ -151,7 +182,31 @@ export interface NativeResult {
 // A press (not a release, not a repeat) of a control other than Mode, while a native view is up.
 // Mode is timed by the caller because a tap and a hold differ.
 // `accent` is the saved highlight colour: the picker opens on it.
+const pinKey = (ui: UiState, p: PinEntry, control: Control): NativeResult => {
+  if (p.stage === 'busy') return { ui }
+  const set = (next: Partial<PinEntry>): UiState => ({ ...ui, pin: { ...p, ...next } })
+  switch (control) {
+    case 'knobCw':
+      return { ui: set({ digit: (p.digit + 1) % 10 }) }
+    case 'knobCcw':
+      return { ui: set({ digit: (p.digit + 9) % 10 }) }
+    case 'back':
+      return { ui: p.entered ? set({ entered: p.entered.slice(0, -1), digit: 0 }) : { ...ui, pin: null, focus: 'webPin' } }
+    case 'knobPush': {
+      const entered = p.entered + p.digit
+      if (entered.length < PIN_LENGTH) return { ui: set({ entered, digit: 0, error: null }) }
+      if (p.stage === 'current') return { ui: set({ stage: 'busy', entered: '', digit: 0, current: entered }), pinCheck: entered }
+      if (p.stage === 'new') return { ui: set({ stage: 'confirm', entered: '', digit: 0, next: entered, error: null }) }
+      if (entered !== p.next) return { ui: set({ stage: 'new', entered: '', digit: 0, next: '', error: 'The two did not match. Enter the new PIN again.' }) }
+      return { ui: set({ stage: 'busy', entered: '', digit: 0 }), pinSave: { current: p.current, next: entered } }
+    }
+    default:
+      return { ui }
+  }
+}
+
 export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'carnivalYellow2'): NativeResult => {
+  if (ui.pin && !ui.switcher) return pinKey(ui, ui.pin, control)
   if (ui.pattern) {
     switch (control) {
       case 'knobCw':
@@ -208,6 +263,7 @@ export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'car
       if (f === 'reload' || f === 'restart' || f === 'shutdown') return { ui, hold: f }
       if (f === 'netConnect') return { ui, connect: 'bluetooth' }
       if (f === 'webAdmin') return { ui, toggleWeb: true }
+      if (f === 'webPin') return { ui, openPin: true }
       if (f === 'aspect') return { ui: { ...ui, pattern: true, fine: false } }
       if (f === 'aspectReset') return { ui, resetAspect: true }
       if (f === 'opt:accent') return { ui: { ...ui, focus: `acc:${accent}` } } // opens the picker

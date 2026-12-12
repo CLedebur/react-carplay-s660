@@ -155,6 +155,8 @@
 
 /* settings pages 2-4 */
 .nui .optrow .st.choice { min-width: 0; font-size: 22px; }
+.nui .optrow .st.paused { color: var(--warn); }
+.nui .optrow .lbl small.why { display: block; font-size: 17px; font-weight: 700; margin-top: 2px; color: var(--warn); }
 .nui .optrow { margin-top: 6px; padding: 8px 12px; }
 .nui .maint { margin-top: 6px; height: 62px; display: grid; }
 .nui .note { margin-top: 8px; font-size: 17px; font-weight: 600; line-height: 1.2; }
@@ -269,3 +271,12 @@
 .nui .vdemo { position: absolute; right: 14px; bottom: 0; font-size: 14px; font-weight: 800; color: var(--warn); }
 .nui .btn.net.two, .nui .btn.net.compact { height: 48px; margin-top: 8px; }
 .nui .content .btn.net { margin-top: 8px; }
+
+/* Settings > Options > Web interface PIN (BUILD_NOTES §46): the row's note, and the knob's PIN entry */
+.nui .optrow .lbl small { display: block; font-size: 17px; font-weight: 700; margin-top: 2px; }
+.nui .optrow .lbl small.ok { color: var(--ok); }
+.nui .optrow .lbl small.bad { color: var(--bad); }
+.nui .pinpad .pintitle { font-size: 26px; font-weight: 800; margin: 10px 0 14px; }
+.nui .pinpad .pinboxes { display: flex; gap: 14px; }
+.nui .pinpad .pinbox { width: 64px; height: 84px; border: 4px solid #fff; display: grid; place-items: center; font-size: 52px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.nui .pinpad .pinbox.cur { border-color: var(--focus); color: var(--focus); }

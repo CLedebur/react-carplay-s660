@@ -106,11 +106,16 @@ The stack (BUILD_NOTES §8.5; the retired/shelved alternatives are §32 and §27
   switcher). The whole native UI is drawn `glassAspect x 480` wide and squeezed into the 720 px output (§39.2; set on
   Settings > Display). Settings live in `/persist/ui/settings.json` behind a localhost API.
 - **Kiosk server files:** `serve-build.js` requires `s660-api.js`, which requires `web-admin.js` and
-  (optionally) `s660-can.js`, the CAN service behind `/api/vehicle`, and `s660-drives.js`, the web interface's
-  drive history. Copy **all five** into `~/carplay-kiosk/` on every deploy. A missing `web-admin.js` crash-loops
+  (optionally) `s660-can.js`, the CAN service behind `/api/vehicle`, `s660-drives.js`, the web interface's
+  drive history, and `s660-netrules.js`, the per-network rules and WireGuard (BUILD_NOTES §46). Copy **all six**
+  into `~/carplay-kiosk/` on every deploy. A missing `web-admin.js` crash-loops
   the kiosk; a missing `s660-can.js` only leaves the Vehicle panel saying "no data". The web
-  interface (port 8080, PIN shown on the unit's screen) is off at every boot; `s660-web` over SSH switches it on
-  and prints the address and PIN (BUILD_NOTES §45).
+  interface (port 8080) is off at every boot, except on a Wi-Fi network marked "Always enable web server"; `s660-web`
+  over SSH switches it on and prints the address and PIN (BUILD_NOTES §45). The login PIN is single use and shown
+  on the screen until a fixed PIN is set (knob: Settings > Options > Web interface PIN; forgotten: `s660-web pin`).
+  Per Wi-Fi network, "Stop CarPlay while connected to this network" holds CarPlay off while the handbrake is on
+  (never saved: the same off as the setting, ending by itself). One WireGuard profile (NetworkManager) can be
+  chosen; it connects on the phone's Bluetooth tethering (§46), never on a network marked "Do not connect to VPN".
 - **Networking:** Wi-Fi first; the phone's Bluetooth tethering is the fallback (`s660-uplink`). An idle
   iPhone Wi-Fi hotspot disappears from scans after a few minutes, so do not plan on it. Saved networks and
   the Bluetooth bond live on `/persist` (bind mounts).

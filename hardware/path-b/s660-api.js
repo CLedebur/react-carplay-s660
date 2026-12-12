@@ -8,6 +8,9 @@
 //   POST /api/network/connect  {"link":"bluetooth"}  bring up the phone tethering profile -- needs the x-s660-ui header
 //   GET  /api/webadmin         whether the web interface is on, its addresses and (when on) the login PIN
 //   POST /api/webadmin         {"toggle":true} or {"enabled":bool} -- needs the x-s660-ui header
+//   POST /api/webadmin/pin     {"check":"123456"} -> {ok}, or {"current":"123456","next":"654321"} (current only once a
+//                              fixed PIN is set): the knob's Change PIN -- needs the x-s660-ui header
+//   GET  /api/netrules         what the per-network rules are doing: CarPlay held off (handbrake), the VPN (s660-netrules.js)
 //   POST /api/power            {"action":"restart"|"shutdown"}  -- needs the x-s660-ui header
 //   GET  /api/vehicle          decoded CAN data for the Vehicle panel (s660-can.js; listen-only)
 //
@@ -30,6 +33,13 @@ try {
   engineData = can.engineData
 } catch (err) {
   console.error(`s660-api: no CAN service (${err.message})`)
+}
+// The per-network rules (CarPlay off in the garage, web interface on at home, the VPN) are optional too.
+let netRulesMod = null
+try {
+  netRulesMod = require('./s660-netrules')
+} catch (err) {
+  console.error(`s660-api: no network rules (${err.message})`)
 }
 // The drive history for the web interface is optional too.
 let createDrives = null
@@ -318,11 +328,12 @@ const SETTINGS = {
   carplayEnabled: { default: true, allowed: [true, false] },
   autoRunCarplay: { default: true, allowed: [true, false] },
   units: { default: 'c', allowed: ['c', 'f'] },
+  distanceUnits: { default: 'km', allowed: ['km', 'mi'] }, // km and km/h, or miles and mph
   clock: { default: '24h', allowed: ['24h', '12h'] },
   handDrive: { default: 'rhd', allowed: ['rhd', 'lhd'] },
   fps: { default: 30, allowed: [30, 60] },
   wifiBand: { default: '5ghz', allowed: ['5ghz', '2.4ghz'] },
-  nightMode: { default: false, allowed: [true, false] },
+  nightMode: { default: 'auto', allowed: ['auto', 'day', 'night'] }, // auto: with the car's lights
   carplayWidth: { default: 896, allowed: [848, 896] },
   carplayShape: { default: 'fill', allowed: ['fill', 'exact'] },
   // Visible glass width / height x 1000: a range, not a list (carplay-web-app/src/settings.ts GLASS_ASPECT).
@@ -331,6 +342,7 @@ const SETTINGS = {
   driveLog: { default: 'off', allowed: ['off', 'listen', 'engine'] },
   gearPopup: { default: 2, allowed: [0, 1, 2, 3, 4, 5] }, // seconds; 0 = off
   vsaPopup: { default: 2, allowed: [0, 1, 2, 3, 4, 5] }, // seconds; 0 = off
+  knobSensitivity: { default: 'normal', allowed: ['normal', 'low'] }, // low = two knob clicks a step (knobFilter.ts)
   // The highlight colour: carplay-web-app/src/accent.ts ACCENTS, same order.
   accent: {
     default: 'carnivalYellow2',
@@ -348,6 +360,8 @@ const readSettings = () => {
   try {
     saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))
   } catch {}
+  // nightMode was on/off before 2026-12-12: on is Night, off is now Auto.
+  if (typeof saved.nightMode === 'boolean') saved.nightMode = saved.nightMode ? 'night' : 'auto'
   return Object.fromEntries(
     Object.entries(SETTINGS).map(([k, spec]) => [k, isAllowed(spec, saved[k]) ? saved[k] : spec.default]),
   )
@@ -369,7 +383,13 @@ const writeSettings = patch => {
 // The Vehicle panel's data: the bus, the recorder's engine poll and the battery.
 const vehicleData = () => ({ ...(vehicle ? vehicle.snapshot() : { live: false }), ...engineData(driveLogState(), Date.now() / 1000), ...battery() })
 const drives = createDrives ? createDrives({ recordingFile: () => driveLogState()?.file || null }) : null
+if (drives) drives.background() // finished drives are summarised without waiting for the Drives page
 const webAdmin = createWebAdmin({ stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives })
+const netRules = netRulesMod ? netRulesMod.createNetRules({ vehicle, webAdmin, nmRows }) : null
+if (netRules) {
+  webAdmin.setNetRules({ readRules: netRulesMod.readRules, writeRules: netRulesMod.writeRules, VPN_WHEN: netRulesMod.VPN_WHEN, service: netRules })
+  netRules.start()
+}
 
 // Returns true when it handled the request.
 const handle = (req, res) => {
@@ -460,6 +480,31 @@ const handle = (req, res) => {
         else if (enabled === false) webAdmin.disable()
         else return sendJson(res, 400, { error: 'send {"toggle":true} or {"enabled":bool}' })
         sendJson(res, 200, webAdmin.status())
+      })
+      .catch(err => sendJson(res, 400, { error: String(err.message || err) }))
+    return true
+  }
+
+  if (url === '/api/netrules' && req.method === 'GET') {
+    sendJson(res, 200, netRules ? netRules.status() : { hold: { active: false, network: null }, wifi: null, rule: null, vpn: null })
+    return true
+  }
+
+  if (url === '/api/webadmin/pin' && req.method === 'POST') {
+    if (req.headers['x-s660-ui'] !== '1') {
+      sendJson(res, 403, { error: 'missing x-s660-ui header' })
+      return true
+    }
+    readBody(req)
+      .then(body => {
+        const { check, current, next } = JSON.parse(body || '{}')
+        if (check !== undefined) return sendJson(res, 200, { ok: webAdmin.checkPin(String(check)) })
+        try {
+          webAdmin.changePin(String(current ?? ''), String(next ?? ''))
+          sendJson(res, 200, { ok: true })
+        } catch (err) {
+          sendJson(res, err.message === 'wrong PIN' ? 403 : 400, { error: err.message })
+        }
       })
       .catch(err => sendJson(res, 400, { error: String(err.message || err) }))
     return true

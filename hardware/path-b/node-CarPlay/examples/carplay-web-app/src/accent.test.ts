@@ -1,7 +1,7 @@
 import { ACCENTS, accentColours, DEFAULT_ACCENT } from './accent'
 import { defaultSettings, nextValue } from './settings'
 
-test('Carnival Yellow 2 is the default, with black text and no extra edge (as before)', () => {
+test('Carnival Yellow II is the default, with black text and no extra edge (as before)', () => {
   expect(DEFAULT_ACCENT).toBe('carnivalYellow2')
   expect(defaultSettings.accent).toBe('carnivalYellow2')
   expect(accentColours('carnivalYellow2')).toEqual({ focus: '#ffd400', ink: '#000000', edge: '#ffd400' })

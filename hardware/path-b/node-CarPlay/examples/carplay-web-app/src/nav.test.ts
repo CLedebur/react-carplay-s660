@@ -7,6 +7,9 @@ import {
   nativeKey,
   openPanel,
   openSwitcher,
+  pinChecked,
+  pinSaved,
+  startPin,
   UiState,
 } from './nav'
 
@@ -71,8 +74,8 @@ test('push on a tab enters it, a loop of its own controls; Back steps out onto t
   expect(ui.focus).toBe('tab:options')
   ui = nativeKey(ui, 'knobPush').ui
   expect(ui.focus).toBe('opt:autoRunCarplay')
-  expect(focusRing(ui)).toEqual(['opt:autoRunCarplay', 'opt:units', 'opt:clock', 'opt:gearPopup', 'opt:vsaPopup', 'opt:driveLog', 'webAdmin'])
-  for (let i = 0; i < 7; i++) ui = nativeKey(ui, 'knobCw').ui
+  expect(focusRing(ui)).toEqual(['opt:autoRunCarplay', 'opt:knobSensitivity', 'opt:units', 'opt:distanceUnits', 'opt:clock', 'opt:gearPopup', 'opt:vsaPopup', 'opt:driveLog', 'webAdmin', 'webPin'])
+  for (let i = 0; i < 10; i++) ui = nativeKey(ui, 'knobCw').ui
   expect(ui.focus).toBe('opt:autoRunCarplay') // wraps inside the tab
   ui = nativeKey(ui, 'back').ui
   expect(ui.focus).toBe('tab:options')
@@ -192,4 +195,50 @@ test('highlight colour: push opens a picker on the saved colour; the knob walks 
   expect(back.ui.focus).toBe('opt:accent')
   expect(back.accent).toBeUndefined()
   expect(nativeKey(row, 'knobPush').cycle).toBeUndefined() // no longer steps through the list
+})
+
+test('pin entry: the knob picks each digit, a push takes it, Back takes it back', () => {
+  let ui: UiState = { ...openPanel('settings'), focus: 'webPin', pin: startPin(false) }
+  const turn = (n: number) => {
+    for (let i = 0; i < Math.abs(n); i++) ui = nativeKey(ui, n > 0 ? 'knobCw' : 'knobCcw').ui
+  }
+  turn(-1) // 0 -> 9
+  ui = nativeKey(ui, 'knobPush').ui
+  expect(ui.pin?.entered).toBe('9')
+  ui = nativeKey(ui, 'back').ui
+  expect(ui.pin?.entered).toBe('')
+  for (const d of [1, 2, 3, 4, 5, 6]) {
+    turn(d)
+    ui = nativeKey(ui, 'knobPush').ui
+  }
+  expect(ui.pin?.stage).toBe('confirm')
+  for (const d of [1, 2, 3, 4, 5, 6]) {
+    turn(d)
+    const r = nativeKey(ui, 'knobPush')
+    ui = r.ui
+    if (d === 6) expect(r.pinSave).toEqual({ current: '', next: '123456' })
+  }
+  expect(ui.pin?.stage).toBe('busy')
+  expect(pinSaved(ui, null, true)).toMatchObject({ pin: null, focus: 'webPin' })
+})
+
+test('pin entry: a fixed PIN is checked first, and a mismatch asks again', () => {
+  let ui: UiState = { ...openPanel('settings'), focus: 'webPin', pin: startPin(true) }
+  let r = nativeKey(ui, 'knobPush')
+  for (let i = 0; i < 5; i++) r = nativeKey(r.ui, 'knobPush')
+  expect(r.pinCheck).toBe('000000')
+  expect(pinChecked(r.ui, false).pin).toMatchObject({ stage: 'current', error: expect.any(String) })
+  ui = pinChecked(r.ui, true)
+  expect(ui.pin?.stage).toBe('new')
+  for (let i = 0; i < 6; i++) ui = nativeKey(ui, 'knobPush').ui // 000000
+  ui = nativeKey(ui, 'knobCw').ui // 1....
+  for (let i = 0; i < 6; i++) ui = nativeKey(ui, 'knobPush').ui
+  expect(ui.pin).toMatchObject({ stage: 'new', error: expect.any(String) })
+  expect(nativeKey({ ...ui, pin: startPin(true) }, 'back').ui).toMatchObject({ pin: null, focus: 'webPin' })
+})
+
+test('pin entry: Change PIN is the last row of Options', () => {
+  const ui: UiState = { ...openPanel('settings'), focus: 'webPin', tab: { ...openPanel('settings').tab, settings: 'options' } }
+  expect(focusRing(ui).slice(-2)).toEqual(['webAdmin', 'webPin'])
+  expect(nativeKey(ui, 'knobPush').openPin).toBe(true)
 })

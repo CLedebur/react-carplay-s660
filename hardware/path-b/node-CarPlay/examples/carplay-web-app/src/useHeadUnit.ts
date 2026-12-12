@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Control, ControlEvent } from './controls'
 import {
   HoldAction,
+  pinChecked,
+  pinSaved,
+  startPin,
   uiFromQuery,
   isCarplayView,
   nativeKey,
@@ -13,6 +16,7 @@ import {
 import { defaultSettings, nextValue, Settings, stepAspect } from './settings'
 import { requestBluetoothConnect } from './useNetwork'
 import { requestPower } from './useSystemStats'
+import { checkWebPin, saveWebPin } from './useWebAdmin'
 
 export const MODE_HOLD_MS = 600 // hold Mode this long to open the panel switcher
 export const POWER_HOLD_MS = 1500 // hold the knob this long on Restart / Shut down
@@ -46,13 +50,19 @@ export interface HeadUnitOptions {
   reloadCarplay: () => void
   onNetworkChanged: () => void // a connect attempt finished: refresh the network page
   toggleWebAdmin: () => void
+  pinFixed: boolean | null // a fixed web interface PIN is set (null: not known yet)
+}
+
+export interface PinNotice {
+  text: string
+  tone: 'ok' | 'bad'
 }
 
 // The native UI's state and its share of the physical controls. `onControl` takes every control
 // event and returns the one CarPlay should receive, or null when the native UI used it.
 // `carplayShown` is whether CarPlay's video is what is on the glass: the phone is connected and
 // either the setting says to run it automatically or the user has asked for it this connection.
-export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay, onNetworkChanged, toggleWebAdmin }: HeadUnitOptions) => {
+export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay, onNetworkChanged, toggleWebAdmin, pinFixed }: HeadUnitOptions) => {
   const [ui, setUiState] = useState<UiState>(() => uiFromQuery(window.location.search))
   const uiRef = useRef(ui)
   const setUi = useCallback((next: UiState) => {
@@ -92,6 +102,15 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
   networkChangedRef.current = onNetworkChanged
   const toggleWebRef = useRef(toggleWebAdmin)
   toggleWebRef.current = toggleWebAdmin
+  const pinFixedRef = useRef(pinFixed)
+  pinFixedRef.current = pinFixed
+  const [pinNotice, setPinNotice] = useState<PinNotice | null>(null)
+  const pinNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const notePin = useCallback((n: PinNotice) => {
+    if (pinNoticeTimer.current) clearTimeout(pinNoticeTimer.current)
+    setPinNotice(n)
+    pinNoticeTimer.current = setTimeout(() => setPinNotice(null), 8000)
+  }, [])
 
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const modeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -189,6 +208,27 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
       if (result.cycle) updateRef.current({ [result.cycle]: nextValue(settingsRef.current, result.cycle) })
       if (result.accent) updateRef.current({ accent: result.accent })
       if (result.toggleWeb) toggleWebRef.current()
+      // Change PIN: the entry itself is pure (nav.ts); the unit checks and saves.
+      if (result.openPin) setUi({ ...uiRef.current, pin: startPin(pinFixedRef.current !== false) })
+      if (result.pinCheck) {
+        checkWebPin(result.pinCheck).then(
+          ok => setUi(pinChecked(uiRef.current, ok)),
+          () => setUi(pinChecked(uiRef.current, false)),
+        )
+      }
+      if (result.pinSave) {
+        const { current, next } = result.pinSave
+        saveWebPin(current, next).then(
+          err => {
+            setUi(pinSaved(uiRef.current, err, pinFixedRef.current !== false))
+            if (err === null) {
+              pinFixedRef.current = true
+              notePin({ text: 'New PIN saved. Use it on the web interface from now on.', tone: 'ok' })
+            }
+          },
+          () => setUi(pinSaved(uiRef.current, 'The unit did not answer. Start again.', pinFixedRef.current !== false)),
+        )
+      }
       if (result.connect && netBusyRef.current?.state !== 'connecting') {
         setNetBusy({ state: 'connecting' })
         requestBluetoothConnect().then(
@@ -202,8 +242,8 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
       if (result.hold) beginHold(result.hold)
       return null
     },
-    [beginHold, cancelHold, setUi],
+    [beginHold, cancelHold, notePin, setUi],
   )
 
-  return { ui, carplayShown, holding, power, lastKey, netBusy, onControl }
+  return { ui, carplayShown, holding, power, lastKey, netBusy, pinNotice, onControl }
 }

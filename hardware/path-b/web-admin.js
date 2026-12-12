@@ -3,12 +3,19 @@
 // data and the drive history. Loaded by s660-api.js; no npm deps.
 //
 // It is OFF until the Settings page turns it on, and off again after a reboot, 30 minutes without use,
-// or too many wrong PINs. Turning it on makes a fresh 6-digit PIN that only the head unit's screen
-// shows, so being in the car is the proof of presence and no password is stored. It speaks plain HTTP
-// on the local network (home Wi-Fi or the phone's tethering): do not forward it to the Internet.
+// or too many wrong PINs. It also stays on by itself while the unit is on a Wi-Fi network marked "Always enable
+// web server" (s660-netrules.js), with no idle time-out there.
+//
+// The login is a 6-digit PIN. Until a fixed PIN is set, each switch-on makes a fresh single-use PIN that only the
+// head unit's screen shows. A fixed PIN (BUILD_NOTES §46) is set with the knob (Settings > Options > Web interface
+// PIN, which first asks for the old one) or over SSH (`s660-web pin`, for a forgotten one); only its scrypt hash
+// is kept, in /persist/ui/web-pin.json. It speaks plain HTTP on the local network (home Wi-Fi or the phone's
+// tethering): do not forward it to the Internet.
 'use strict'
+const fs = require('fs')
 const http = require('http')
 const os = require('os')
+const path = require('path')
 const crypto = require('crypto')
 const { execFile } = require('child_process')
 
@@ -18,30 +25,154 @@ const MAX_BAD_PINS = 5 // in a row, then a lockout
 const LOCKOUT_MS = 60 * 1000
 const MAX_LOCKOUTS = 3 // then the server turns itself off and must be re-enabled on the unit
 const COOKIE = 's660s'
+const PIN_RE = /^[0-9]{6}$/
+const PIN_FILE =
+  process.env.S660_PIN_FILE || (fs.existsSync('/persist/ui') ? '/persist/ui/web-pin.json' : path.join(os.homedir(), '.s660-web-pin.json'))
+
+// ---- the fixed PIN: a salted scrypt hash. Read on every check, so `s660-web pin` takes effect without a restart.
+const readFixedPin = () => {
+  try {
+    const f = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8'))
+    return typeof f.salt === 'string' && typeof f.hash === 'string' ? f : null
+  } catch {
+    return null
+  }
+}
+const pinIsFixed = () => readFixedPin() !== null
+const fixedPinMatches = given => {
+  const f = readFixedPin()
+  if (!f || !PIN_RE.test(String(given))) return false
+  const a = crypto.scryptSync(String(given), Buffer.from(f.salt, 'hex'), 32)
+  const b = Buffer.from(f.hash, 'hex')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+const setFixedPin = pin => {
+  if (!PIN_RE.test(String(pin))) throw new Error('a PIN is 6 digits')
+  const salt = crypto.randomBytes(16)
+  const hash = crypto.scryptSync(String(pin), salt, 32)
+  const tmp = `${PIN_FILE}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify({ salt: salt.toString('hex'), hash: hash.toString('hex'), set: new Date().toISOString() }), { mode: 0o600 })
+  fs.renameSync(tmp, PIN_FILE)
+}
+const clearFixedPin = () => fs.rmSync(PIN_FILE, { force: true })
 
 const LABELS = {
-  carplayEnabled: 'CarPlay (off: the phone cannot connect)',
+  carplayEnabled: 'Enable CarPlay',
   autoRunCarplay: 'Automatically run CarPlay when the car starts',
   units: 'Temperature units',
+  distanceUnits: 'Speed and distance',
   clock: 'Clock',
   handDrive: 'Hand drive (CarPlay sidebar side)',
   fps: 'Video frame rate',
   wifiBand: 'Dongle Wi-Fi band',
-  nightMode: 'CarPlay night mode',
+  nightMode: 'CarPlay day/night mode',
   carplayShape: 'CarPlay picture',
-  carplayWidth: 'CarPlay width (needs Restart CarPlay)',
+  carplayWidth: 'CarPlay width (CarPlay restart required)',
   driveLog: 'Drive recording',
-  gearPopup: 'Gear pop-up (seconds, 0 = off)',
-  vsaPopup: 'AHA / VSA pop-up (seconds, 0 = off)',
+  gearPopup: 'Gear pop-up',
+  vsaPopup: 'AHA / VSA pop-up',
   accent: 'Highlight colour',
+  knobSensitivity: 'Knob sensitivity',
 }
-const VALUE_LABELS = { true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
-  admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow 2', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
+// The web Settings page, in groups (every setting with a list of values must be in one; glassAspect is a range, set on
+// the unit's Display tab).
+const SETTING_GROUPS = [
+  ['CarPlay', ['carplayEnabled', 'autoRunCarplay', 'nightMode', 'handDrive', 'carplayShape', 'carplayWidth', 'fps', 'wifiBand']],
+  ['Display and units', ['accent', 'units', 'distanceUnits', 'clock']],
+  ['Pop-ups', ['gearPopup', 'vsaPopup']],
+  ['Controls', ['knobSensitivity']],
+  ['Drive recording', ['driveLog']],
+]
+// Values whose wording depends on the setting (the rest use VALUE_LABELS).
+const KEY_VALUE_LABELS = {
+  carplayEnabled: { true: 'Enabled', false: 'Disabled' },
+  nightMode: { auto: 'Auto (night while the car\'s lights are on)', day: 'Day', night: 'Night' },
+  gearPopup: { 0: 'Off' },
+  vsaPopup: { 0: 'Off' },
+}
+const valueLabel = (k, v) => {
+  const own = KEY_VALUE_LABELS[k] && KEY_VALUE_LABELS[k][v]
+  if (own !== undefined) return own
+  if (k === 'gearPopup' || k === 'vsaPopup') return `${v} second${v === 1 ? '' : 's'}`
+  if (k === 'fps') return `${v} fps`
+  return VALUE_LABELS[v] ?? String(v)
+}
+// The highlight colours, as carplay-web-app/src/accent.ts ACCENTS (same ids and order), for the picker's swatches.
+const ACCENT_HEX = {
+  admiralGray: '#4f4f4f', carnivalYellow2: '#ffd400', flameRed: '#e62e1f', starWhite: '#ffffff', mysticNight: '#3f2460',
+  beachBlue: '#32a4eb', velvetMaroon: '#723918', hidaIvory: '#fef1ca', nightHawkBlack: '#000000', britishGreen: '#364a25',
+  frenchBlue: '#1b66b3', alabasterSilver: '#d4d4d4', activeGreen: '#94c857', sonicGray: '#d5ddef',
+}
+const WIFI_RULE_LABELS = {
+  stopCarplay: ['Stop CarPlay while connected to this network', 'only while the handbrake is on; releasing it starts CarPlay'],
+  webServer: ['Always enable web server while connected to this network', 'on port 8080, no idle time-out'],
+  noVpn: ['Do not connect to VPN while on this network', 'so the unit never tunnels back into the network it is on'],
+}
+const VALUE_LABELS = { km: 'km/h and km', mi: 'mph and miles', normal: 'Normal', low: 'Low (two clicks make one step)', true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
+  admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow II', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
   mysticNight: 'Premium Mystic Night Pearl', beachBlue: 'Premium Beach Blue Pearl', velvetMaroon: 'Velvet Maroon Metallic',
   hidaIvory: 'Hida Maria Ivory Pearl', nightHawkBlack: 'Night Hawk Black Pearl', britishGreen: 'British Green Pearl',
   frenchBlue: 'French Blue Pearl', alabasterSilver: 'Alabaster Silver Metallic', activeGreen: 'Active Green Pearl', sonicGray: 'Sonic Gray Pearl' }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+// ---- WireGuard profile editing (VPN page). NetworkManager keeps a profile as a keyfile; editing shows it again as a
+// wg-quick .conf, with the secret keys replaced by KEPT so they never reach the page, and puts them back on save.
+const KEPT = '(unchanged)'
+const parseKeyfile = text => {
+  const out = {}
+  let sec = null
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trim()
+    const h = /^\[(.+)\]$/.exec(line)
+    if (h) out[(sec = h[1])] = out[h[1]] || {}
+    else if (sec && line && !line.startsWith('#') && line.includes('=')) out[sec][line.slice(0, line.indexOf('='))] = line.slice(line.indexOf('=') + 1)
+  }
+  return out
+}
+const list = v => (v || '').split(/[;,]/).map(x => x.trim()).filter(Boolean)
+const keyfileToConf = text => {
+  const k = parseKeyfile(text)
+  const wg = k.wireguard || {}
+  const v4 = k.ipv4 || {}
+  const v6 = k.ipv6 || {}
+  const addrs = [v4, v6].flatMap(s => Object.keys(s).filter(x => /^address\d+$/.test(x)).sort().map(x => s[x].split(',')[0]))
+  const dns = [...list(v4.dns), ...list(v6.dns)]
+  const lines = ['[Interface]', `PrivateKey = ${KEPT}`]
+  if (addrs.length) lines.push(`Address = ${addrs.join(', ')}`)
+  if (dns.length) lines.push(`DNS = ${dns.join(', ')}`)
+  if (wg['listen-port']) lines.push(`ListenPort = ${wg['listen-port']}`)
+  if (wg.mtu && wg.mtu !== '0') lines.push(`MTU = ${wg.mtu}`)
+  for (const sec of Object.keys(k).filter(x => x.startsWith('wireguard-peer.'))) {
+    const peer = k[sec]
+    lines.push('', '[Peer]', `PublicKey = ${sec.slice('wireguard-peer.'.length)}`)
+    if (peer['preshared-key']) lines.push(`PresharedKey = ${KEPT}`)
+    if (peer.endpoint) lines.push(`Endpoint = ${peer.endpoint}`)
+    const allowed = list(peer['allowed-ips'])
+    if (allowed.length) lines.push(`AllowedIPs = ${allowed.join(', ')}`)
+    if (peer['persistent-keepalive']) lines.push(`PersistentKeepalive = ${peer['persistent-keepalive']}`)
+  }
+  return lines.join('\n') + '\n'
+}
+// Puts the kept keys back: PrivateKey from the profile, and each PresharedKey from the peer with the same PublicKey.
+// Returns the .conf text, or { error } when a KEPT key has nothing to come from.
+const restoreKept = (conf, keyfileText) => {
+  const k = parseKeyfile(keyfileText)
+  let peerKey = null
+  const out = []
+  for (const line of String(conf).replace(/\r\n/g, '\n').split('\n')) {
+    if (/^\s*\[/.test(line)) peerKey = null
+    const m = /^\s*(\w+)\s*=\s*(.*?)\s*$/.exec(line)
+    if (m && m[1].toLowerCase() === 'publickey') peerKey = m[2]
+    if (m && m[2] === KEPT) {
+      const key = m[1].toLowerCase()
+      const real = key === 'privatekey' ? (k.wireguard || {})['private-key'] : key === 'presharedkey' ? peerKey && (k[`wireguard-peer.${peerKey}`] || {})['preshared-key'] : null
+      if (!real) return { error: `${m[1]} says ${KEPT}, but the profile has no such key${key === 'presharedkey' ? ' for that peer' : ''}. Paste the key itself.` }
+      out.push(`${m[1]} = ${real}`)
+    } else out.push(line)
+  }
+  return out.join('\n')
+}
 
 const run = (cmd, args, timeout = 8000) =>
   new Promise(resolve =>
@@ -70,10 +201,14 @@ li.net .top{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}li.net .top
 .tag{border:1px solid var(--line);border-radius:12px;padding:0 8px;font-size:14px;color:var(--dim)}.tag.ok{color:var(--ok);border-color:var(--ok)}
 .bars{letter-spacing:1px;font-size:16px}.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .acts form{display:inline-flex;gap:6px;align-items:center;margin:0}.acts button,.acts summary{padding:6px 12px;font-size:16px}
-summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}
+summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}button.on{border-color:var(--accent)}
+details.cpick{position:relative}details.cpick>summary{display:flex;gap:10px;align-items:center;padding:10px 12px;font-weight:400}
+details.cpick>summary::after{content:'▾';margin-left:auto}.copts{display:grid;gap:4px;margin-top:6px;padding:6px;border:2px solid var(--line);border-radius:6px;background:var(--bg)}
+.copt{display:flex;gap:10px;align-items:center;text-align:left;font-weight:400;border-color:transparent;padding:8px 10px}.copt.on{border-color:var(--accent);font-weight:700}
+.sw{flex:none;width:22px;height:22px;border-radius:4px;border:2px solid var(--line);display:inline-block}.vedit{margin-top:10px;border-top:1px solid var(--line);padding-top:4px}.vedit p{margin:8px 0}
 details form{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}details input{width:auto;flex:1;min-width:10em}
 .card{border:2px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}.card.focus{border-color:var(--accent)}
-.toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:#000;padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
+.toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:var(--on-accent,#000);padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
 label.inline{display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0}label.inline input{width:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 24px}td.n{text-align:right;font-variant-numeric:tabular-nums}
 main.wide{max-width:1100px}svg.chart{width:100%;height:auto;display:block;margin:2px 0 14px}svg.chart text{fill:var(--dim);font-size:12px}
@@ -81,9 +216,28 @@ svg.chart .ax{stroke:var(--line);stroke-width:1}svg.chart .ln{fill:none;stroke:v
 /* fill: main takes 90 % of the width and the rest of the viewport's height, and its pre scrolls inside it (Logs) */
 body.fill{height:100vh;height:100dvh;display:flex;flex-direction:column}body.fill main{flex:1;min-height:0;display:flex;flex-direction:column;width:90%;max-width:none;padding:12px 0}
 body.fill main pre{flex:1;min-height:0;margin:0}
+form.rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}form.rules label.inline{margin:6px 0;align-items:flex-start}
 .gdot{width:180px;height:180px}.gdot circle.ring{fill:none;stroke:var(--line)}.gdot circle.dot{fill:var(--accent)}`
 
 const CLIENT_JS = `
+// VPN page: a chosen .conf file is read here, in the browser, into the paste box (and its file name into Name, if
+// empty), so the import is the same checked path as a paste. Nothing is sent until Save profile.
+// Settings page: the highlight colour list (a <details> styled like the unit's picker) fills its hidden input.
+window.s660PickColour=function(b){
+  var d=b.closest('details');var f=d.previousElementSibling;f.value=b.dataset.v;
+  d.querySelector('summary').innerHTML=b.innerHTML;
+  d.querySelectorAll('.copt').forEach(function(o){o.classList.toggle('on',o===b);o.setAttribute('aria-selected',o===b)});
+  d.open=false;
+};
+window.s660LoadConf=function(input){
+  var file=input.files&&input.files[0];if(!file)return;
+  if(file.size>16000){alert('That file is too big for a WireGuard configuration.');input.value='';return}
+  file.text().then(function(text){
+    document.getElementById('conf').value=text;
+    var n=document.getElementById('vname');
+    if(!n.value)n.value=file.name.replace(/[.]conf$/i,'').replace(/^wg-/i,'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,12);
+  })
+};
 (function(){
   function toast(msg){var t=document.createElement('div');t.className='toast';t.textContent=msg;document.body.appendChild(t);setTimeout(function(){t.remove()},5000)}
   function swap(html){var d=new DOMParser().parseFromString(html,'text/html');var m=d.querySelector('main');if(m){document.querySelector('main').replaceWith(m);var f=m.querySelector('.msg');if(f){toast(f.textContent);f.remove()}bind()}}
@@ -111,13 +265,13 @@ const CLIENT_JS = `
 // unit's own Vehicle panel (carplay-web-app/src/VehicleTabs.tsx); a value the car is not sending shows "--".
 const VEHICLE_JS = `
 (function(){
-  var F=window.S660_UNITS==='f';
+  var F=window.S660_UNITS==='f',MI=window.S660_DIST==='mi',K=MI?1/1.609344:1,SU=MI?' mph':' km/h',DU=MI?' mi':' km';
   function n(v,d){return v===null||v===undefined?'--':(+v).toFixed(d)}
   function t(v){return v===null||v===undefined?'--':Math.round(F?v*9/5+32:v)+(F?' °F':' °C')}
   function yn(v,a,b){return v===null||v===undefined?'--':v?a:b}
   var LIGHTS=['Off','Parking','Low beam','High beam'],WIPERS=['Off','Interval','Low','High'];
   var V={
-    speed:function(d){return n(d.speedKmh,0)+' km/h'},rpm:function(d){return n(d.rpm,0)+' rpm'},gear:function(d){return d.gear===null?'--':d.gear},
+    speed:function(d){return d.speedKmh===null||d.speedKmh===undefined?'--':n(d.speedKmh*K,0)+SU},rpm:function(d){return n(d.rpm,0)+' rpm'},gear:function(d){return d.gear===null?'--':d.gear},
     throttle:function(d){return n(d.throttlePct,0)+' %'},brake:function(d){return n(d.brakeMpa,1)+' MPa'},boost:function(d){return n(d.boostBar,2)+' bar'},
     clutch:function(d){return yn(d.clutchUp,'Up','Pressed')},brakePedal:function(d){return yn(d.brakePedal,'Pressed','Released')},
     coolant:function(d){return t(d.coolantC)},intake:function(d){return t(d.intakeC)},outside:function(d){return t(d.outsideC)},catalyst:function(d){return t(d.catalystC)},
@@ -126,12 +280,12 @@ const VEHICLE_JS = `
     plate:function(d){return n(d.throttlePlatePct,0)+' %'},battery:function(d){return n(d.batteryV,2)+' V'},
     latG:function(d){return n(d.latG,2)+' g'},longG:function(d){return n(d.longG,2)+' g'},yaw:function(d){return n(d.yawDegPerS,1)+' °/s'},
     steer:function(d){return n(d.steeringDeg,0)+' °'},
-    wheels:function(d){var w=d.wheelKmh;return w?[w.fl,w.fr,w.rl,w.rr].map(function(x){return n(x,1)}).join(' · '):'--'},
+    wheels:function(d){var w=d.wheelKmh;return w?[w.fl,w.fr,w.rl,w.rr].map(function(x){return n(x*K,1)}).join(' · '):'--'},
     vsa:function(d){var v=d.vsa;return !v?'--':v.unavailable?'UNAVAILABLE':v.abs?'ABS acting':v.active?'VSA acting':v.agile?'AHA acting':v.lamp?'Lamp on':'Ready'},
     events:function(d){var e=d.vsaEvents;return e?e.agile+' / '+e.active+' / '+e.abs:'--'},
     fuel:function(d){return n(d.fuelPct,0)+' %'+(d.fuelL===null||d.fuelL===undefined?'':' · '+n(d.fuelL,1)+' L')},
-    range:function(d){return d.rangeKm===null||d.rangeKm===undefined?'--':d.rangeKm+' km at '+n(d.rangeKmPerL,1)+' km/L'},
-    odo:function(d){return d.odometerKm===null?'--':d.odometerKm.toLocaleString()+' km'},
+    range:function(d){return d.rangeKm===null||d.rangeKm===undefined?'--':Math.round(d.rangeKm*K)+DU+' at '+(MI?n(d.rangeKmPerL*2.824809,1)+' mpg':n(d.rangeKmPerL,1)+' km/L')},
+    odo:function(d){return d.odometerKm===null?'--':Math.round(d.odometerKm*K).toLocaleString()+DU},
     lights:function(d){return d.headlights===null?'--':LIGHTS[d.headlights]},wipers:function(d){return d.wipers===null?'--':WIPERS[d.wipers]},
     indicators:function(d){var i=d.indicators;return !i?'--':i.left&&i.right?'Hazards':i.left?'Left':i.right?'Right':'Off'},
     handbrake:function(d){return yn(d.handbrake,'On','Off')},reverse:function(d){return yn(d.reverse,'Engaged','No')},
@@ -152,35 +306,81 @@ const VEHICLE_JS = `
   poll();
 })();`
 
+// The web interface's accent follows the unit's highlight colour (Settings > Display and units). Links and outlines are
+// drawn on the page's own background, black or white, so the paint is lightened (dark page) or darkened (light page)
+// only as far as it takes to read at 4.5:1; text on an accent block is black or white, whichever reads better.
+const lum = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrastOf = (a, b) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+const mix = (hex, to, t) =>
+  '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - t) + parseInt(to.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')
+const readableOn = (hex, ground) => {
+  const to = ground === '#000000' ? '#ffffff' : '#000000'
+  for (let t = 0; t <= 1; t += 0.02) if (contrastOf(mix(hex, to, t), ground) >= 4.5) return mix(hex, to, t)
+  return to
+}
+const accentCss = id => {
+  const hex = ACCENT_HEX[id]
+  if (!hex) return ''
+  const vars = ground => {
+    const a = readableOn(hex, ground)
+    return `--accent:${a};--on-accent:${contrastOf(a, '#000000') >= contrastOf(a, '#ffffff') ? '#000' : '#fff'}`
+  }
+  return `:root{${vars('#000000')}}@media (prefers-color-scheme:light){:root{${vars('#ffffff')}}}`
+}
+let currentAccent = () => null // set by createWebAdmin from the saved settings
+
 const page = (title, body, { nav = true, wide = false, fill = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}</style></head><body${fill ? ' class="fill"' : ''}>
-<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}${accentCss(currentAccent())}</style></head><body${fill ? ' class="fill"' : ''}>
+<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
 <main${wide ? ' class="wide"' : ''}>${body}</main><script>${CLIENT_JS}</script></body></html>`
 
 const createWebAdmin = deps => {
   const { stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives } = deps
+  currentAccent = () => {
+    try {
+      return readSettings().accent
+    } catch {
+      return null
+    }
+  }
+  let netRules = deps.netRules || null // s660-netrules.js: the module (rules file) and the running service
   let server = null
-  let pin = null
+  let pin = null // the single-use PIN, used only while no fixed PIN is set
   let lastActivity = 0
   let idleTimer = null
   const sessions = new Map() // token -> { seen, ip }: a session only works from the address that logged in
   let badPins = 0
   let lockedUntil = 0
   let lockouts = 0
+  let auto = null // the Wi-Fi network that keeps the server on ("Always enable web server"), or null
+  let startedByAuto = false
+  let autoOffByUser = false // switched off by hand on that network: stays off until the unit leaves it
+  let autoBlocked = false // switched off after too many wrong PINs: auto-on waits until someone at the unit turns it on
 
   const addresses = () =>
     Object.entries(os.networkInterfaces())
       .filter(([name]) => /^(wlan|eth|bnep)/.test(name))
       .flatMap(([, list]) => list.filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address))
 
-  const status = () => ({
-    enabled: !!server,
-    port: PORT,
-    pin: server ? pin : null,
-    urls: server ? addresses().map(ip => `http://${ip}:${PORT}`) : [],
-  })
+  const status = () => {
+    const fixed = pinIsFixed()
+    return {
+      enabled: !!server,
+      port: PORT,
+      pin: server && !fixed ? pin : null,
+      pinFixed: fixed,
+      auto: server && auto ? auto : null,
+      urls: server ? addresses().map(ip => `http://${ip}:${PORT}`) : [],
+    }
+  }
 
-  const disable = () => {
+  const stop = () => {
     if (idleTimer) clearInterval(idleTimer)
     idleTimer = null
     if (server) {
@@ -193,18 +393,19 @@ const createWebAdmin = deps => {
     badPins = 0
     lockedUntil = 0
     lockouts = 0
+    startedByAuto = false
   }
 
   const newPin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0')
 
-  const enable = () => {
+  const start = () => {
     if (server) return
     pin = newPin()
     lastActivity = Date.now()
     server = http.createServer((req, res) => {
       route(req, res).catch(err => send(res, 500, page('Error', `<h1>Something broke</h1><p class="bad">Please try again.</p>`)))
     })
-    server.on('error', () => disable()) // e.g. the port is taken: stay off rather than half on
+    server.on('error', () => stop()) // e.g. the port is taken: stay off rather than half on
     // One person on a phone needs a handful of connections; this stops a flood from starving the kiosk's own server.
     server.maxConnections = 20
     server.headersTimeout = 10 * 1000
@@ -212,11 +413,34 @@ const createWebAdmin = deps => {
     server.keepAliveTimeout = 2 * 1000
     server.listen(PORT, '0.0.0.0')
     idleTimer = setInterval(() => {
-      if (Date.now() - lastActivity > IDLE_MS) disable()
+      if (!auto && Date.now() - lastActivity > IDLE_MS) stop() // on a trusted network it stays on
     }, 30 * 1000)
   }
 
+  // By hand: the unit's own screen, or s660-web over SSH.
+  const enable = () => {
+    autoOffByUser = false
+    autoBlocked = false
+    start()
+  }
+  const disable = () => {
+    if (auto) autoOffByUser = true
+    stop()
+  }
   const toggle = () => (server ? disable() : enable())
+
+  // From s660-netrules.js every few seconds: the network that wants the server on, or null.
+  const setAuto = name => {
+    if (name !== auto) {
+      if (!name && startedByAuto && server) stop() // left the trusted network: off again, unless switched on by hand
+      auto = name || null
+      autoOffByUser = false
+    }
+    if (auto && !server && !autoOffByUser && !autoBlocked) {
+      start()
+      startedByAuto = true
+    }
+  }
 
   // ---- helpers
   const send = (res, code, html, headers = {}) => {
@@ -227,12 +451,12 @@ const createWebAdmin = deps => {
     res.writeHead(303, { Location: msg ? `${to}?msg=${encodeURIComponent(msg)}` : to, ...headers })
     res.end()
   }
-  const readForm = req =>
+  const readForm = (req, limit = 4096) =>
     new Promise((resolve, reject) => {
       let body = ''
       req.on('data', c => {
         body += c
-        if (body.length > 4096) {
+        if (body.length > limit) {
           req.destroy()
           reject(new Error('form too large'))
         }
@@ -252,6 +476,7 @@ const createWebAdmin = deps => {
   }
   const flash = url => (url.searchParams.get('msg') ? `<div class="msg">${esc(url.searchParams.get('msg'))}</div>` : '')
   const pinMatches = given => {
+    if (pinIsFixed()) return fixedPinMatches(given)
     const a = Buffer.from(String(given))
     const b = Buffer.from(pin || '')
     return a.length === b.length && crypto.timingSafeEqual(a, b)
@@ -261,7 +486,7 @@ const createWebAdmin = deps => {
   const loginPage = (note = '') =>
     page(
       'Log in',
-      `<h1>Log in</h1><p>Enter the 6-digit PIN shown on the head unit (Settings → Options).</p>${note}
+      `<h1>Log in</h1><p>${pinIsFixed() ? 'Enter your 6-digit web interface PIN.' : 'Enter the 6-digit PIN shown on the head unit (Settings → Options).'}</p>${note}
 <form method="post" action="/login"><label for="pin">PIN</label>
 <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required>
 <p><button>Log in</button></p></form>`,
@@ -295,26 +520,33 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
 
   const settingsPage = url => {
     const cur = readSettings()
-    const fields = Object.keys(SETTINGS)
-      .filter(k => SETTINGS[k].allowed) // glassAspect is a range, set on the unit's own Display tab
-      .map(k => {
-        const opts = SETTINGS[k].allowed
-          .map(v => `<option value="${esc(JSON.stringify(v))}"${v === cur[k] ? ' selected' : ''}>${esc(VALUE_LABELS[v] ?? v)}${k === 'fps' ? ' fps' : ''}</option>`)
+    const field = k => {
+      if (!SETTINGS[k] || !SETTINGS[k].allowed) return ''
+      const label = `<label for="${k}">${esc(LABELS[k] || k)}</label>`
+      // The highlight colour: a list with each paint's swatch, as on the unit (a native <select> cannot show colours).
+      if (k === 'accent') {
+        const sw = v => `<i class="sw" style="background:${ACCENT_HEX[v] || '#888'}"></i>`
+        const items = SETTINGS[k].allowed
+          .map(v => `<button type="button" role="option" class="copt${v === cur[k] ? ' on' : ''}" data-v="${esc(JSON.stringify(v))}" aria-selected="${v === cur[k]}" onclick="s660PickColour(this)">${sw(v)}<span>${esc(valueLabel(k, v))}</span></button>`)
           .join('')
-        return `<label for="${k}">${esc(LABELS[k] || k)}</label><select id="${k}" name="${k}">${opts}</select>`
-      })
-      .join('')
-    return page(
-      'Settings',
-      `${flash(url)}<h1>Settings</h1><form method="post" action="/settings">${fields}<p><button>Save</button></p></form>
-<p class="dim">Hand drive, frame rate, Wi-Fi band and CarPlay width only reach the dongle when CarPlay restarts: use <a href="/power">Power → Restart CarPlay</a>.</p>`,
-    )
+        return `${label}<input type="hidden" id="${k}" name="${k}" value="${esc(JSON.stringify(cur[k]))}"><details class="cpick"><summary id="${k}-now">${sw(cur[k])}<span>${esc(valueLabel(k, cur[k]))}</span></summary><div class="copts" role="listbox">${items}</div></details>`
+      }
+      const opts = SETTINGS[k].allowed.map(v => `<option value="${esc(JSON.stringify(v))}"${v === cur[k] ? ' selected' : ''}>${esc(valueLabel(k, v))}</option>`).join('')
+      return `${label}<select id="${k}" name="${k}">${opts}</select>`
+    }
+    const groups = SETTING_GROUPS.map(
+      ([title, keys]) =>
+        `<h2>${esc(title)}</h2><div class="card">${keys.map(field).join('')}${
+          title === 'CarPlay' ? '<p class="dim">Hand drive, frame rate, Wi-Fi band and CarPlay width reach the dongle when CarPlay restarts: <a href="/power">Power → Restart CarPlay</a>.</p>' : ''
+        }</div>`,
+    ).join('')
+    return page('Settings', `${flash(url)}<h1>Settings</h1><form method="post" action="/settings">${groups}<p><button>Save</button></p></form>`)
   }
 
   // ---- vehicle, live
   const VEHICLE_GROUPS = [
     ['Drive', [['Speed', 'speed'], ['Engine', 'rpm'], ['Gear (estimated)', 'gear'], ['Accelerator', 'throttle'], ['Brake pressure', 'brake'], ['Boost', 'boost'], ['Clutch', 'clutch'], ['Brake pedal', 'brakePedal']]],
-    ['Dynamics', [['Lateral G', 'latG'], ['Longitudinal G', 'longG'], ['Yaw rate', 'yaw'], ['Steering', 'steer'], ['Wheels FL · FR · RL · RR (km/h)', 'wheels'], ['VSA', 'vsa'], ['Since start: AHA / VSA / ABS', 'events']]],
+    ['Dynamics', [['Lateral G', 'latG'], ['Longitudinal G', 'longG'], ['Yaw rate', 'yaw'], ['Steering', 'steer'], ['Wheels FL · FR · RL · RR', 'wheels'], ['VSA', 'vsa'], ['Since start: AHA / VSA / ABS', 'events']]],
     ['Engine', [['Coolant', 'coolant'], ['Intake air', 'intake'], ['Catalyst', 'catalyst'], ['Battery', 'battery'], ['Timing', 'timing'], ['Fuel trim short / long', 'trims'], ['Lambda actual / commanded', 'lambda'], ['Load / absolute load', 'load'], ['Throttle plate', 'plate']]],
     ['Body', [['Fuel', 'fuel'], ['Range', 'range'], ['Odometer', 'odo'], ['Outside', 'outside'], ['Lights', 'lights'], ['Indicators', 'indicators'], ['Wipers', 'wipers'], ['Handbrake', 'handbrake'], ['Reverse', 'reverse'], ['Seat belts', 'belts']]],
     ['Warnings', [['Warning lamps', 'lamps'], ['Check-engine lamp', 'mil'], ['Fault codes stored / pending', 'codes'], ['Power steering', 'eps'], ['Brake hold', 'hold']]],
@@ -327,7 +559,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
       `<h1>Vehicle <small id="live" class="dim">Waiting…</small></h1>
 <div class="grid">${groups}<div><h2>G</h2><svg class="gdot" viewBox="0 0 180 180"><circle class="ring" cx="90" cy="90" r="80"/><circle class="ring" cx="90" cy="90" r="40"/><line class="ax" x1="10" y1="90" x2="170" y2="90" stroke="currentColor" opacity=".3"/><line x1="90" y1="10" x2="90" y2="170" stroke="currentColor" opacity=".3"/><circle id="dot" class="dot" cx="90" cy="90" r="7"/></svg><p class="dim">Rings at 0.5 g and 1 g. Up is accelerating, right is a right-hand turn.</p></div></div>
 <p class="dim">Updated every second, read-only. Engine values (timing, trims, lambda, load, battery, fault codes) need Drive recording on "Listen + engine data".</p>
-<script>window.S660_UNITS=${JSON.stringify(units)}</script><script>${VEHICLE_JS}</script>`,
+<script>window.S660_UNITS=${JSON.stringify(units)};window.S660_DIST=${JSON.stringify(readSettings().distanceUnits === 'mi' ? 'mi' : 'km')}</script><script>${VEHICLE_JS}</script>`,
       { wide: true },
     )
   }
@@ -339,8 +571,14 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
   const fmtMb = b => `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`
   const temp = (c, units) => (c === null || c === undefined ? '--' : units === 'f' ? `${Math.round((c * 9) / 5 + 32)} °F` : `${c} °C`)
   const parked = sm => sm && sm.distanceKm < 0.1
+  // Speeds and distances as Settings > Speed and distance asks: km and km/h, or miles and mph.
+  const distUnits = () => {
+    const mi = readSettings().distanceUnits === 'mi'
+    return { k: mi ? 1 / 1.609344 : 1, speed: mi ? 'mph' : 'km/h', dist: mi ? 'mi' : 'km' }
+  }
 
   const drivesPage = url => {
+    const U = distUnits()
     if (!drives) return page('Drives', '<h1>Drives</h1><p class="bad">The drive history is not installed on this unit (s660-drives.js).</p>')
     const list = drives.list()
     if (list === null) return page('Drives', '<h1>Drives</h1><p>No recordings yet. Switch on Settings → Options → Drive recording.</p>')
@@ -356,7 +594,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
           ? `<td colspan="6" class="dim">Recording now</td>`
           : !sm
             ? `<td colspan="6" class="dim">Working it out…</td>`
-            : `<td class="n">${short((sm.end - sm.start) / 1000)}</td><td class="n">${parked(sm) ? 'parked' : `${sm.distanceKm.toFixed(1)} km`}</td><td class="n">${Math.round(sm.max.speedKmh)}</td><td class="n">${sm.max.rpm}</td><td class="n">${sm.events.agile}/${sm.events.active}/${sm.events.abs}</td><td>${sm.requests && sm.requests.codes.length ? `<span class="bad">${esc(sm.requests.codes.join(', '))}</span>` : sm.requests ? 'none' : '<span class="dim">not read</span>'}</td>`
+            : `<td class="n">${short((sm.end - sm.start) / 1000)}</td><td class="n">${parked(sm) ? 'parked' : `${(sm.distanceKm * U.k).toFixed(1)} ${U.dist}`}</td><td class="n">${Math.round(sm.max.speedKmh * U.k)}</td><td class="n">${sm.max.rpm}</td><td class="n">${sm.events.agile}/${sm.events.active}/${sm.events.abs}</td><td>${sm.requests && sm.requests.codes.length ? `<span class="bad">${esc(sm.requests.codes.join(', '))}</span>` : sm.requests ? 'none' : '<span class="dim">not read</span>'}</td>`
         return `<tr><td><a href="/drives/${esc(d.name)}">${esc(d.when)}</a><br><span class="dim">${d.mode === 'engine' ? 'with engine data' : 'listen only'} · ${fmtMb(d.bytes)}</span></td>${cells}</tr>`
       })
       .join('')
@@ -365,7 +603,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
       'Drives',
       `${missing.length ? '<meta http-equiv="refresh" content="10">' : ''}<h1>Drives</h1>
 <p class="dim">Every recording the drive recorder made, newest first. ${missing.length ? `Working out ${missing.length} summar${missing.length === 1 ? 'y' : 'ies'} (each log is read once); this page refreshes.` : ''}</p>
-<table><tr><th>Started</th><th>Length</th><th>Distance</th><th>Top km/h</th><th>Top rpm</th><th>AHA/VSA/ABS</th><th>Fault codes</th></tr>${rows || '<tr><td colspan="7">None.</td></tr>'}</table>
+<table><tr><th>Started</th><th>Length</th><th>Distance</th><th>Top ${U.speed}</th><th>Top rpm</th><th>AHA/VSA/ABS</th><th>Fault codes</th></tr>${rows || '<tr><td colspan="7">None.</td></tr>'}</table>
 <p>${showParked ? '<a href="/drives">Hide the parked recordings</a>' : hidden ? `<a href="/drives?all=1">Show ${hidden} parked recording${hidden === 1 ? '' : 's'}</a> (ignition on, car not moving)` : ''}</p>`,
       { wide: true },
     )
@@ -394,6 +632,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
     const d = drives && drives.get(name)
     if (!d) return null
     const units = readSettings().units
+    const U = distUnits()
     const sm = d.summary
     if (!sm) {
       if (!d.recording) drives.want([name])
@@ -404,26 +643,27 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
     const m = sm.max
     const gears = Object.entries(sm.gearS).sort().map(([g, s]) => `${esc(g)} ${mmss(s)}`).join(' · ') || '--'
     const rq = sm.requests
-    const S = sm.series
+    const S = sm.series.map(r => (r[1] === null ? r : [r[0], r[1] * U.k, ...r.slice(2)])) // speed in the chosen unit
     // series columns: t, speed, rpm, boost, latG, longG, coolant, throttle, gear
     return page(
       'Drive',
       `<h1>${esc(d.when)} <small class="dim">${d.mode === 'engine' ? 'with engine data' : 'listen only'}</small></h1>
+${d.clockJumpS ? `<p class="dim">The unit's clock was corrected by ${esc(fmtDuration(Math.abs(d.clockJumpS)))} during this drive (it has no battery clock, so it starts on the last saved time). The date and the times here are corrected.</p>` : ''}
 <p><a href="/drives">← All drives</a></p>
 <div class="grid"><div><h2>Trip</h2><table>
 ${row('Length', fmtDuration((sm.end - sm.start) / 1000))}${row('Moving', fmtDuration(sm.movingS))}
-${row('Distance', parked(sm) ? 'parked' : `${sm.distanceKm.toFixed(1)} km`)}${row('Odometer', sm.odometer.start === null ? '--' : `${sm.odometer.start.toLocaleString()} → ${sm.odometer.end.toLocaleString()} km`)}
+${row('Distance', parked(sm) ? 'parked' : `${(sm.distanceKm * U.k).toFixed(1)} ${U.dist}`)}${row('Odometer', sm.odometer.start === null ? '--' : `${Math.round(sm.odometer.start * U.k).toLocaleString()} → ${Math.round(sm.odometer.end * U.k).toLocaleString()} ${U.dist}`)}
 ${row('Fuel', sm.fuelPct.start === null ? '--' : `${sm.fuelPct.start} → ${sm.fuelPct.end} %`)}${row('Outside', temp(sm.outsideC, units))}
 ${row('Time in each gear (m:ss)', gears)}${row('Stalls', sm.stalls)}</table></div>
 <div><h2>Peaks</h2><table>
-${row('Speed', n(m.speedKmh, 0, 'km/h'))}${row('Engine', `${m.rpm} rpm`)}${row('Boost', n(m.boostBar, 2, 'bar'))}
+${row('Speed', n(m.speedKmh * U.k, 0, U.speed))}${row('Engine', `${m.rpm} rpm`)}${row('Boost', n(m.boostBar, 2, 'bar'))}
 ${row('Lateral G (1 s average)', n(m.latG, 2, 'g'))}${row('Accelerating', n(m.longG, 2, 'g'))}${row('Braking', `${n(m.brakeG, 2, 'g')} · ${n(m.brakeMpa, 1, 'MPa')}`)}
 ${row('Coolant', temp(m.coolantC, units))}${row('Intake air', temp(m.intakeC, units))}</table></div>
 <div><h2>Safety systems and faults</h2><table>
 ${row('AHA (Agile Handling Assist)', sm.events.agile)}${row('VSA interventions', sm.events.active)}${row('ABS', sm.events.abs)}
 ${row('Fault codes', !rq ? '<span class="dim">not read (listen-only recording)</span>' : rq.codes.length ? `<span class="bad">${esc(rq.codes.join(', '))}</span>` : 'none')}
 ${row('Battery', !rq || rq.batteryV.min === null ? '--' : `${rq.batteryV.min.toFixed(2)} – ${rq.batteryV.max.toFixed(2)} V`)}</table></div></div>
-${chart(S, 1, 'Speed', 'km/h', { zero: true })}${chart(S, 2, 'Engine', 'rpm', { zero: true })}${chart(S, 3, 'Boost', 'bar')}
+${chart(S, 1, 'Speed', U.speed, { zero: true })}${chart(S, 2, 'Engine', 'rpm', { zero: true })}${chart(S, 3, 'Boost', 'bar')}
 ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudinal G' })}${chart(S, 7, 'Accelerator', '%', { zero: true })}${chart(S, 6, 'Coolant', '°C')}
 <p class="dim">One point a second from the bus recording. Peaks are worked out five times a second.</p>`,
       { wide: true },
@@ -459,8 +699,17 @@ ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudin
     return seen
   }
 
+  // The per-network toggles (s660-netrules.js). Each box saves as soon as it changes.
+  const rulesForm = (name, rule) =>
+    !netRules
+      ? ''
+      : `<form data-ajax method="post" action="/wifi/rules" class="rules"><input type="hidden" name="name" value="${esc(name)}">${Object.entries(WIFI_RULE_LABELS)
+          .map(([k, [label, note]]) => `<label class="inline"><input type="checkbox" name="${k}" value="1"${rule && rule[k] ? ' checked' : ''} onchange="this.form.requestSubmit()"> <span>${esc(label)} <span class="dim">· ${esc(note)}</span></span></label>`)
+          .join('')}</form>`
+
   const wifiPage = async url => {
     const [saved, active, nearby, net] = await Promise.all([savedWifi(), activeNames(), scanResults(), network()])
+    const rules = netRules ? netRules.readRules().wifi : {}
     // NetworkManager stops scanning while connected, so the cache can be empty: ask for a scan and look again once.
     const rescanning = nearby.size === 0 && !url.searchParams.has('r')
     if (rescanning) run('sudo', ['-n', 'nmcli', 'dev', 'wifi', 'rescan'])
@@ -478,7 +727,7 @@ ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudin
 ${isActive ? '' : `<form data-ajax method="post" action="/wifi/connect">${hidden('name', name)}<button${near ? '' : ' disabled'}>Connect now</button></form>`}
 <details><summary>Change password</summary><form data-ajax method="post" action="/wifi/password">${hidden('name', name)}<input name="psk" type="password" minlength="8" maxlength="63" placeholder="New password" required autocomplete="off"><button>Save</button></form></details>
 ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="post" action="/wifi/delete">${hidden('name', name)}<button class="danger">Delete</button></form>`}
-</div></li>`
+</div>${rulesForm(name, rules[name])}</li>`
       })
       .join('')
 
@@ -512,6 +761,118 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
 <label for="place">Preference</label><select id="place" name="place"><option value="last">Last choice</option><option value="first">First choice</option></select>
 <p><button>Save network</button> <span class="dim">Saving does not connect to it.</span></p></form>`,
     )
+  }
+
+  // ---- WireGuard (NetworkManager profiles; s660-netrules.js brings the chosen one up and down)
+  const VPN_WHEN_LABELS = { tether: "Only through the phone's Bluetooth tethering (on a drive)", always: 'On any connection (Wi-Fi too)' }
+  const vpnPage = async url => {
+    if (!netRules) return page('VPN', '<h1>VPN</h1><p class="bad">The network rules are not installed on this unit (s660-netrules.js).</p>')
+    const profiles = await netRules.service.wireguardProfiles()
+    const { vpn } = netRules.readRules()
+    const st = netRules.service.status().vpn
+    const hidden = (name, v) => `<input type="hidden" name="${name}" value="${esc(v)}">`
+    const details = await Promise.all(
+      profiles.map(p => run('nmcli', ['-t', '-f', 'ipv4.addresses,ipv4.dns', 'con', 'show', 'id', p.name]).then(r => nmRows(r.out))),
+    )
+    const confs = await Promise.all(profiles.map(p => readKeyfile(p.name)))
+    const rows = profiles
+      .map((p, i) => {
+        const chosen = vpn.active === p.name
+        const field = key => (details[i].find(([k]) => k === key) || [])[1] || '--'
+        const tag = p.up ? '<span class="tag ok">● connected</span>' : chosen ? '<span class="tag">chosen · waiting for its connection</span>' : ''
+        return `<li class="net"><div class="top"><b>${esc(p.name)}</b>${tag}</div><span class="dim">Address ${esc(field('ipv4.addresses'))} · DNS ${esc(field('ipv4.dns'))}</span><div class="acts">
+${chosen ? '' : `<form data-ajax method="post" action="/vpn/use">${hidden('name', p.name)}<button>Use this one</button></form>`}
+<button type="button" onclick="var e=this.closest('li').querySelector('.vedit');e.hidden=!e.hidden;this.classList.toggle('on',!e.hidden)">Edit</button>
+<form data-ajax data-confirm="Delete ${esc(p.name)}? Its keys are deleted with it." method="post" action="/vpn/delete">${hidden('name', p.name)}<button class="danger">Delete</button></form></div>
+<div class="vedit" hidden><form data-ajax method="post" action="/vpn/edit">${hidden('name', p.name)}<p class="dim">The keys are not shown: leave ${KEPT} to keep them, or paste new ones.</p>
+<textarea name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px">${esc(confs[i] === null ? '' : keyfileToConf(confs[i]))}</textarea>
+<p><button>Save changes</button></p></form></div></li>`
+      })
+      .join('')
+    const headline = !vpn.active
+      ? 'No VPN chosen.'
+      : `<b>${esc(vpn.active)}</b> · ${st.up ? '<span class="ok">connected</span>' : st.wanted ? (st.error ? `<span class="bad">could not connect: ${esc(st.error)}</span> (tries again every minute)` : 'connecting…') : 'not connected (waiting for its connection)'}`
+    return page(
+      'VPN',
+      `${flash(url)}<h1>VPN (WireGuard)</h1>
+<div class="card focus">${headline}
+${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name', '')}<p><button>Don't use a VPN</button></p></form>` : ''}</div>
+<h2>Connect when</h2>
+<form data-ajax method="post" action="/vpn/when">${netRules.VPN_WHEN.map(w => `<label class="inline"><input type="radio" name="when" value="${w}"${vpn.when === w ? ' checked' : ''} onchange="this.form.requestSubmit()"> ${esc(VPN_WHEN_LABELS[w])}</label>`).join('')}</form>
+<h2>Profiles</h2>
+<p class="dim">One at a time. The chosen one connects by itself when its connection is up and disconnects when it is not.</p>
+<ul class="nets">${rows || '<li class="net">None yet. Add one below.</li>'}</ul>
+<h2>Add a profile</h2>
+<form data-ajax method="post" action="/vpn/add" class="card">
+<label for="vname">Name <span class="dim">(letters, digits, - and _; up to 12)</span></label><input id="vname" name="name" type="text" maxlength="12" pattern="[A-Za-z0-9_-]{1,12}" required autocomplete="off" autocapitalize="off" placeholder="home">
+<label for="conffile">WireGuard .conf file <span class="dim">(optional: fills in the box below)</span></label><input id="conffile" type="file" accept=".conf,text/plain" onchange="s660LoadConf(this)">
+<label for="conf">WireGuard configuration <span class="dim">(or paste the whole .conf: [Interface] and [Peer])</span></label>
+<textarea id="conf" name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px"></textarea>
+<p><button>Save profile</button> <span class="dim">It contains your private key: add it over your home Wi-Fi, not a public network.</span></p></form>
+<p class="dim">To reach only your home network, set the peer's AllowedIPs to its subnet (for example 192.168.1.0/24). 0.0.0.0/0 sends all of the unit's traffic home.</p>`,
+    )
+  }
+
+  // A pasted wg-quick file, imported by NetworkManager. The profile is named wg-<name> (also its interface name).
+  const confProblem = conf => {
+    if (!/^\s*\[Interface\]/im.test(conf) || !/^\s*PrivateKey\s*=/im.test(conf) || !/^\s*\[Peer\]/im.test(conf) || !/^\s*Endpoint\s*=/im.test(conf))
+      return 'That does not look like a WireGuard configuration: it needs [Interface] with a PrivateKey, and a [Peer] with an Endpoint.'
+    if (/^\s*(PreUp|PostUp|PreDown|PostDown|SaveConfig)\s*=/im.test(conf)) return 'Remove the PreUp / PostUp / PreDown / PostDown / SaveConfig lines: they are wg-quick scripts and are not used.'
+    return null
+  }
+  const importVpn = async (name, conf) => {
+    if (!/^[A-Za-z0-9_-]{1,12}$/.test(name)) return 'A name is 1 to 12 letters, digits, - or _.'
+    const bad = confProblem(conf)
+    if (bad) return bad
+    const id = `wg-${name}`
+    const existing = nmRows((await run('nmcli', ['-t', '-f', 'NAME', 'con', 'show'])).out).map(r => r[0])
+    if (existing.includes(id)) return `A profile named ${id} already exists. Delete it first.`
+    return nmImport(id, conf)
+  }
+  // NetworkManager names the profile (and its interface) after the file; it is left off and down.
+  const nmImport = async (id, conf) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's660-wg-'))
+    const file = path.join(dir, `${id}.conf`)
+    try {
+      fs.writeFileSync(file, conf.replace(/\r\n/g, '\n'), { mode: 0o600 })
+      const r = await run('sudo', ['-n', 'nmcli', 'con', 'import', 'type', 'wireguard', 'file', file], 15000)
+      if (!r.ok) return `NetworkManager refused it: ${r.err.split('\n').pop()}`
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    // s660-netrules.js decides when it runs, never NetworkManager on its own.
+    await run('sudo', ['-n', 'nmcli', 'con', 'mod', 'id', id, 'connection.autoconnect', 'no'])
+    await run('sudo', ['-n', 'nmcli', 'con', 'down', 'id', id]) // import starts it
+    return null
+  }
+
+  // An existing profile's keyfile (root-only, so read with sudo), or null.
+  const readKeyfile = async id => {
+    const row = nmRows((await run('nmcli', ['-t', '-f', 'NAME,TYPE,FILENAME', 'con', 'show'])).out).find(([n, t]) => n === id && t === 'wireguard')
+    if (!row || !row[2]) return null
+    const r = await run('sudo', ['-n', 'cat', row.slice(2).join(':')])
+    return r.ok ? r.out : null
+  }
+  // Edit = replace, without a moment where neither exists: the new one is imported under a temporary name (which
+  // also proves NetworkManager accepts it), then the old one is deleted and the new one takes its name.
+  const replaceVpn = async (id, conf) => {
+    const keyfile = await readKeyfile(id)
+    if (keyfile === null) return 'No such profile.'
+    const full = restoreKept(conf, keyfile)
+    if (typeof full !== 'string') return full.error
+    const bad = confProblem(full)
+    if (bad) return bad
+    const tmp = `wg-tmp${crypto.randomBytes(3).toString('hex')}`
+    const err = await nmImport(tmp, full)
+    if (err) return err
+    const del = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', id], 15000)
+    if (!del.ok) {
+      await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', tmp], 15000)
+      return `The old profile could not be replaced: ${del.err.split('\n').pop()}`
+    }
+    const mod = await run('sudo', ['-n', 'nmcli', 'con', 'mod', 'id', tmp, 'connection.id', id, 'connection.interface-name', id], 15000)
+    if (!mod.ok) return `Saved as ${tmp}, but it could not be renamed to ${id}: ${mod.err.split('\n').pop()}`
+    return null
   }
 
   const LOG_UNITS = { carplay: 'carplay.service', network: 'NetworkManager.service', bluetooth: 'bluetooth.service' }
@@ -582,14 +943,17 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
         if (!server) return // switched off while this request was in flight
         const token = crypto.randomBytes(24).toString('hex')
         sessions.set(token, { seen: Date.now(), ip: clientIp(req) })
-        pin = newPin() // single use: a PIN seen on the network is worthless once it has been used
+        if (!pinIsFixed()) pin = newPin() // single use: a PIN seen on the network is worthless once it has been used
         lastActivity = Date.now()
         return redirect(res, '/', null, { 'Set-Cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${IDLE_MS / 1000}` })
       }
       if (++badPins >= MAX_BAD_PINS) {
         badPins = 0
         lockedUntil = Date.now() + LOCKOUT_MS
-        if (++lockouts >= MAX_LOCKOUTS) disable() // too many guesses: off until someone at the unit turns it on again
+        if (++lockouts >= MAX_LOCKOUTS) {
+          autoBlocked = true // too many guesses: off, and auto-on too, until someone at the unit turns it on again
+          stop()
+        }
       }
       return send(res, 401, loginPage('<p class="bad">Wrong PIN.</p>'))
     }
@@ -672,13 +1036,87 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
       setTimeout(() => execFile('sudo', ['-n', 'nmcli', 'con', 'up', 'id', name], { timeout: 45000 }, () => {}), 600)
       return redirect(res, '/wifi', `Connecting to "${name}"… if this page stops answering, reconnect to that network and reload.`)
     }
+    if (path === '/wifi/rules' && post) {
+      if (!netRules) return redirect(res, '/wifi', 'The network rules are not installed on this unit.')
+      const f = await readForm(req)
+      const name = f.get('name') || ''
+      if (!(await savedWifi()).some(c => c.name === name)) return redirect(res, '/wifi', 'No such saved network.')
+      const rules = netRules.readRules()
+      const rule = Object.fromEntries(Object.keys(WIFI_RULE_LABELS).map(k => [k, f.get(k) === '1']))
+      if (Object.values(rule).some(Boolean)) rules.wifi[name] = rule
+      else delete rules.wifi[name]
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      return redirect(res, '/wifi', 'Saved.') // the boxes themselves show what is on
+    }
     if (path === '/wifi/delete' && post) {
       const name = (await readForm(req)).get('name') || ''
       if (!(await savedWifi()).some(c => c.name === name)) return redirect(res, '/wifi', 'No such saved network.')
       if ((await activeNames()).includes(name)) return redirect(res, '/wifi', 'You are connected through that network, so it is not deleted.')
       const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
+      if (r.ok && netRules) {
+        const rules = netRules.readRules()
+        delete rules.wifi[name]
+        netRules.writeRules(rules)
+      }
       if (r.ok) await applyOrder((await savedWifi()).map(c => c.name))
       return redirect(res, '/wifi', r.ok ? `Deleted "${name}".` : 'Could not delete that network.')
+    }
+    if (path === '/vpn' && !post) return send(res, 200, await vpnPage(url))
+    if (path.startsWith('/vpn/') && post && !netRules) return redirect(res, '/vpn', 'The network rules are not installed on this unit.')
+    if (path === '/vpn/add' && post) {
+      const f = await readForm(req, 16384)
+      const id = `wg-${(f.get('name') || '').trim()}`
+      const err = await importVpn((f.get('name') || '').trim(), f.get('conf') || '')
+      if (err) return redirect(res, '/vpn', err)
+      // The only profile there is becomes the chosen one. With others already there, the choice is left alone
+      // (none chosen may mean "Don't use a VPN" on purpose).
+      const profiles = await netRules.service.wireguardProfiles()
+      const first = profiles.length === 1 && profiles[0].name === id
+      if (first) {
+        const rules = netRules.readRules()
+        rules.vpn.active = id
+        netRules.writeRules(rules)
+      }
+      netRules.service.poke()
+      return redirect(res, '/vpn', first ? `Saved ${id}. It is your only profile, so it is the VPN now.` : `Saved ${id}. Press "Use this one" to choose it.`)
+    }
+    if (path === '/vpn/edit' && post) {
+      const f = await readForm(req, 16384)
+      const name = f.get('name') || ''
+      const err = await replaceVpn(name, f.get('conf') || '')
+      if (err) return redirect(res, '/vpn', err)
+      netRules.service.poke() // if it is the chosen one and wanted, it comes back up with the new settings
+      return redirect(res, '/vpn', `Saved the changes to ${name}.`)
+    }
+    if (path === '/vpn/use' && post) {
+      const name = (await readForm(req)).get('name') || ''
+      if (name && !(await netRules.service.wireguardProfiles()).some(p => p.name === name)) return redirect(res, '/vpn', 'No such profile.')
+      const rules = netRules.readRules()
+      rules.vpn.active = name || null
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      return redirect(res, '/vpn', name ? `${name} is the VPN now.` : 'No VPN is used now.')
+    }
+    if (path === '/vpn/when' && post) {
+      const when = (await readForm(req)).get('when')
+      if (!netRules.VPN_WHEN.includes(when)) return redirect(res, '/vpn', 'Nothing changed.')
+      const rules = netRules.readRules()
+      rules.vpn.when = when
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      return redirect(res, '/vpn', `The VPN connects: ${VPN_WHEN_LABELS[when].toLowerCase()}.`)
+    }
+    if (path === '/vpn/delete' && post) {
+      const name = (await readForm(req)).get('name') || ''
+      if (!(await netRules.service.wireguardProfiles()).some(p => p.name === name)) return redirect(res, '/vpn', 'No such profile.')
+      const rules = netRules.readRules()
+      if (rules.vpn.active === name) {
+        rules.vpn.active = null
+        netRules.writeRules(rules)
+      }
+      const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
+      return redirect(res, '/vpn', r.ok ? `Deleted ${name}.` : 'Could not delete that profile.')
     }
     if (path === '/logs' && !post) return send(res, 200, await logsPage(url))
     if (path === '/diag' && !post) return send(res, 200, await diagPage())
@@ -693,7 +1131,44 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
     send(res, 404, page('Not found', '<h1>Not found</h1>'))
   }
 
-  return { status, enable, disable, toggle }
+  // The knob's "change PIN" (s660-api.js /api/webadmin/pin). Changing a fixed PIN needs the current one.
+  const checkPin = given => fixedPinMatches(given)
+  const changePin = (current, next) => {
+    if (pinIsFixed() && !fixedPinMatches(current)) throw new Error('wrong PIN')
+    setFixedPin(next)
+    sessions.clear() // everyone logs in again with the new one
+  }
+
+  const setNetRules = n => {
+    netRules = n
+  }
+
+  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
 }
 
-module.exports = { createWebAdmin, PORT }
+module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
+
+// `node web-admin.js set-pin` (the PIN on stdin) and `node web-admin.js clear-pin`: s660-web pin, over SSH, for a
+// forgotten PIN. Being logged in to the unit is the proof here, as the screen is for the knob.
+if (require.main === module) {
+  const cmd = process.argv[2]
+  if (cmd === 'clear-pin') {
+    clearFixedPin()
+    console.log('Fixed PIN removed: the web interface is back to a single-use PIN shown on the screen.')
+  } else if (cmd === 'set-pin') {
+    let input = ''
+    process.stdin.on('data', c => (input += c))
+    process.stdin.on('end', () => {
+      try {
+        setFixedPin(input.trim())
+        console.log(`PIN saved (${PIN_FILE}).`)
+      } catch (err) {
+        console.error(err.message)
+        process.exit(1)
+      }
+    })
+  } else {
+    console.error('usage: node web-admin.js set-pin < pin | clear-pin')
+    process.exit(2)
+  }
+}

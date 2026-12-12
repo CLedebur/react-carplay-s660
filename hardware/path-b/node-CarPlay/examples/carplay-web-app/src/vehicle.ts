@@ -90,9 +90,13 @@ export const emptyVehicle: VehicleData = {
 }
 
 // What the voltage says, for a 12 V lead-acid battery. With the engine running the alternator should
-// hold 13.2-15 V; stopped (ignition on, so under a light load) about 12.4 V or more is healthy.
+// hold 13.2-15 V. Stopped, the reading is NOT a resting voltage: the ignition is on, so the ECU, the fuel
+// pump's prime, the blower and this unit load the battery, and PID 42 is measured at the ECU. The drive logs
+// (2026-11-08, 2026-12-12) show it falling 0.25-0.4 V in the first 20 s after key-on and then settling, so the
+// textbook resting table (12.6 / 12.4 / 12.1) is moved down by about 0.35 V. The car started normally at 11.4 V.
 export type BatteryTone = 'ok' | 'warn' | 'bad'
 export const RUNNING_RPM = 400
+export const STOPPED_V = { full: 12.3, good: 11.9, low: 11.2 } as const
 export const batteryState = (v: number | null, rpm: number | null): { label: string; tone: BatteryTone } | null => {
   if (v === null) return null
   if (rpm !== null && rpm > RUNNING_RPM) {
@@ -100,9 +104,9 @@ export const batteryState = (v: number | null, rpm: number | null): { label: str
     if (v >= 13.2) return { label: 'CHARGING', tone: 'ok' }
     return { label: 'NOT CHARGING', tone: 'bad' }
   }
-  if (v >= 12.6) return { label: 'FULL', tone: 'ok' }
-  if (v >= 12.4) return { label: 'GOOD', tone: 'ok' }
-  if (v >= 12.1) return { label: 'LOW', tone: 'warn' }
+  if (v >= STOPPED_V.full) return { label: 'FULL', tone: 'ok' }
+  if (v >= STOPPED_V.good) return { label: 'GOOD', tone: 'ok' }
+  if (v >= STOPPED_V.low) return { label: 'LOW', tone: 'warn' }
   return { label: 'VERY LOW', tone: 'bad' }
 }
 

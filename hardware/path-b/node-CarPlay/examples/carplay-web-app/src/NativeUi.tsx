@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import './native.css'
-import { FocusId, HoldAction, Panel, SETTINGS_TABS, tabsOf, UiState } from './nav'
+import { FocusId, HoldAction, Panel, PIN_LENGTH, PinEntry, SETTINGS_TABS, tabsOf, UiState } from './nav'
 import { CycleKey, logicalWidth, OUTPUT_HEIGHT, OUTPUT_WIDTH, Settings as SettingsValues, toFahrenheit } from './settings'
 import { VehicleData } from './vehicle'
 import { VehiclePage } from './VehicleTabs'
@@ -8,7 +8,8 @@ import { vehicleDemo } from './useVehicle'
 import { initialGearPopup, stepGearPopup } from './gearPopup'
 import { initialVsaPopup, stepVsaPopup } from './vsaPopup'
 import { ACCENTS, accentOf, accentStyle } from './accent'
-import { NetBusy, PowerNotice } from './useHeadUnit'
+import { NetBusy, PinNotice, PowerNotice } from './useHeadUnit'
+import { NetRules } from './useNetRules'
 import { NetworkInfo } from './useNetwork'
 import { WebAdminState } from './useWebAdmin'
 import { SystemStats } from './useSystemStats'
@@ -29,6 +30,8 @@ export interface NativeUiProps {
   vehicle: VehicleData | null
   network: NetworkInfo | null
   web: WebAdminState | null
+  netRules: NetRules
+  pinNotice: PinNotice | null
   netBusy: NetBusy | null
   holding: HoldAction | null
   power: PowerNotice | null
@@ -181,6 +184,16 @@ const CarplayOff = () => (
   </div>
 )
 
+// Held off by a network rule (s660-netrules.js): the handbrake is on at a network marked "Stop CarPlay while
+// connected to this network", so the phone stays on that Wi-Fi. It ends by itself.
+const CarplayHeld = ({ network }: { network: string | null }) => (
+  <div className="content wait">
+    <h2>CarPlay is paused</h2>
+    <p className="sub">The handbrake is on at {network ? <b>{network}</b> : 'a network'}, so your phone stays on its Wi-Fi.</p>
+    <div className="hint">Release the handbrake to start CarPlay. Change this on the web interface's Wi-Fi page.</div>
+  </div>
+)
+
 const Row = ({ k, v, tone = '' }: { k: string; v: string; tone?: '' | 'ok' | 'warn' | 'bad' | 'off' }) => (
   <div className="row">
     <span className="k">{k}</span>
@@ -210,14 +223,16 @@ const PowerButton = ({ action, holding, focus }: { action: HoldAction; holding: 
 
 const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: SettingsValues[K]) => string; swatch?: (v: SettingsValues[K]) => string } } = {
   accent: { label: 'Highlight colour', show: v => accentOf(v).name, swatch: v => accentOf(v).hex },
-  carplayEnabled: { label: 'CarPlay (off: the phone cannot connect)', check: true },
+  carplayEnabled: { label: 'Enable CarPlay', check: true },
   autoRunCarplay: { label: 'Automatically run CarPlay when the car starts', check: true },
+  knobSensitivity: { label: 'Knob sensitivity', show: v => (v === 'normal' ? 'Normal' : 'Low · 2 clicks a step') },
   units: { label: 'Temperature units', show: v => (v === 'c' ? '°C' : '°F') },
+  distanceUnits: { label: 'Speed and distance', show: v => (v === 'mi' ? 'mph · miles' : 'km/h · km') },
   clock: { label: 'Clock', show: v => (v === '24h' ? '24-hour' : '12-hour') },
   handDrive: { label: 'Hand drive (CarPlay sidebar side)', show: v => (v === 'rhd' ? 'Right' : 'Left') },
   fps: { label: 'Video frame rate', show: v => `${v} fps` },
   wifiBand: { label: 'Dongle Wi-Fi band', show: v => (v === '5ghz' ? '5 GHz' : '2.4 GHz') },
-  nightMode: { label: 'CarPlay night mode', check: true },
+  nightMode: { label: 'CarPlay day/night mode', show: v => (v === 'auto' ? 'Auto · with the lights' : v === 'day' ? 'Day' : 'Night') },
   carplayWidth: { label: 'CarPlay width (after Reload)', show: v => `${v} px${v === 896 ? ' · true shape' : ''}` },
   carplayShape: { label: 'CarPlay picture', show: v => (v === 'fill' ? 'Fill screen' : 'True shape') },
   gearPopup: { label: 'Gear pop-up', show: v => (v === 0 ? 'Off' : `${v} s`) },
@@ -225,15 +240,20 @@ const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: S
   driveLog: { label: 'Drive recording', show: v => (v === 'off' ? 'Off' : v === 'listen' ? 'Listen only' : 'Listen + engine data') },
 }
 
-const OptionRow = <K extends CycleKey>({ k, settings, focus }: { k: K; settings: SettingsValues; focus: FocusId }) => {
+// `paused`: the setting is on, but something else holds it off for now; the text says why (the CarPlay row under a
+// network rule). Shown as a second line in the row, so "paused" never reads as "switched off".
+const OptionRow = <K extends CycleKey>({ k, settings, focus, paused = null }: { k: K; settings: SettingsValues; focus: FocusId; paused?: string | null }) => {
   const meta = OPTIONS[k]
   const value = settings[k]
   return (
     <div className={`optrow f${focusClass(focus, `opt:${k}`)}`}>
       {meta.check && <span className="box">{value ? '✓' : ''}</span>}
-      <span className="lbl">{meta.label}</span>
+      <span className="lbl">
+        {meta.label}
+        {value && paused && <small className="why">{paused}</small>}
+      </span>
       {meta.check ? (
-        <span className="st">{value ? 'ON' : 'OFF'}</span>
+        <span className={`st${value && paused ? ' paused' : ''}`}>{value ? (paused ? 'ON · PAUSED' : 'ON') : 'OFF'}</span>
       ) : (
         <span className="st choice">
           ‹ {meta.swatch && <i className="swatch" style={{ background: meta.swatch(value) }} />}
@@ -246,7 +266,20 @@ const OptionRow = <K extends CycleKey>({ k, settings, focus }: { k: K; settings:
 
 const VIA_LABEL = { wifi: 'Wi-Fi', bluetooth: 'your phone (Bluetooth)', ethernet: 'Ethernet' }
 
-const NetworkPage = ({ network, netBusy, focus }: Pick<NativeUiProps, 'network' | 'netBusy'> & { focus: FocusId }) => {
+const ruleLabel = (r: NetRules) => {
+  if (!r.wifi) return '--'
+  const on = [r.rule?.stopCarplay && (r.hold.active ? 'CarPlay paused' : 'CarPlay stops with handbrake'), r.rule?.webServer && 'web interface on', r.rule?.noVpn && 'no VPN'].filter(Boolean)
+  return on.length ? on.join(' · ') : 'nothing special'
+}
+const vpnLabel = (r: NetRules) => {
+  const v = r.vpn
+  if (!v || !v.name) return 'not used'
+  if (v.up) return `● ${v.name}`
+  if (v.error) return `${v.name}: ${v.error}`
+  return v.wanted ? `${v.name}: connecting…` : `${v.name}: ${v.when === 'tether' ? 'waits for the phone' : 'waits for a link'}`
+}
+
+const NetworkPage = ({ network, netRules, netBusy, focus }: Pick<NativeUiProps, 'network' | 'netRules' | 'netBusy'> & { focus: FocusId }) => {
   const wifi = network?.links.find(l => l.type === 'wifi')
   const phone = network?.links.find(l => l.type === 'bluetooth')
   const headline = network === null ? 'No answer from the unit' : network.via === null ? 'Offline' : network.internet ? `Online via ${VIA_LABEL[network.via]}` : `Linked via ${VIA_LABEL[network.via]}, no internet`
@@ -262,6 +295,8 @@ const NetworkPage = ({ network, netBusy, focus }: Pick<NativeUiProps, 'network' 
         <Row k="Phone (Bluetooth)" v={phone && phone.state === 'connected' ? `● ${phone.ip ?? 'linked'}` : network?.bluetoothProfile ? '○ Not connected' : '○ Not set up'} tone={phone?.state === 'connected' ? 'ok' : 'off'} />
         <Row k="IP address" v={(network && network.links.find(l => l.type === network.via)?.ip) || '--'} />
         <Row k="Saved Wi-Fi networks" v={network ? String(network.savedWifi) : '--'} />
+        <Row k="At this network" v={ruleLabel(netRules)} tone={netRules.hold.active ? 'warn' : ''} />
+        <Row k="VPN" v={vpnLabel(netRules)} tone={netRules.vpn?.up ? 'ok' : netRules.vpn?.error ? 'bad' : 'off'} />
       </div>
       <div className={`btn f net${focusClass(focus, 'netConnect')}${netBusy?.state === 'connecting' ? ' busy' : ''}`}>
         <span>{label}</span>
@@ -278,7 +313,8 @@ const WebRow = ({ web, focus }: { web: WebAdminState | null; focus: FocusId }) =
       Web interface (phone browser)
       {web?.enabled && (
         <small>
-          {web.urls.length ? web.urls.join('  ') : 'no network address yet'} · PIN {web.pin}
+          {web.urls.length ? web.urls.join('  ') : 'no network address yet'} · {web.pinFixed ? 'your PIN' : `PIN ${web.pin}`}
+          {web.auto && ` · always on at ${web.auto}`}
         </small>
       )}
       {web === null && <small>not available</small>}
@@ -287,9 +323,45 @@ const WebRow = ({ web, focus }: { web: WebAdminState | null; focus: FocusId }) =
   </div>
 )
 
-const Settings = ({ ui, stats, vehicle, network, web, netBusy, holding, lastKey, streaming, streamLabel, settings, reloadPending }: Pick<NativeUiProps, 'ui' | 'stats' | 'vehicle' | 'network' | 'web' | 'netBusy' | 'holding' | 'lastKey' | 'streaming' | 'streamLabel' | 'settings' | 'reloadPending'>) => {
+const PinRow = ({ web, focus, notice }: { web: WebAdminState | null; focus: FocusId; notice: PinNotice | null }) => (
+  <div className={`optrow f${focusClass(focus, 'webPin')}`}>
+    <span className="lbl">
+      Web interface PIN
+      {notice ? <small className={notice.tone}>{notice.text}</small> : <small>{web?.pinFixed ? 'push to change (asks for the current PIN first)' : 'push to set a fixed PIN (now: a new one each time)'}</small>}
+    </span>
+    <span className="st">{web === null ? '--' : web.pinFixed ? 'SET' : 'NOT SET'}</span>
+  </div>
+)
+
+const PIN_TITLE: Record<Exclude<PinEntry['stage'], 'busy'>, string> = {
+  current: 'Enter your current PIN',
+  new: 'Enter the new PIN',
+  confirm: 'Enter the new PIN again',
+}
+
+// The knob's PIN entry: six boxes, the cursor's digit in the accent colour. Digits already taken show as dots.
+const PinPad = ({ pin }: { pin: PinEntry }) => (
+  <div className="content tabbed">
+    <div className="card opts pinpad">
+      <h3>Web interface PIN · turn to pick · push to take · BACK to undo</h3>
+      <div className="pintitle">{pin.stage === 'busy' ? 'Checking…' : PIN_TITLE[pin.stage]}</div>
+      <div className="pinboxes">
+        {Array.from({ length: PIN_LENGTH }, (_, i) => (
+          <span key={i} className={`pinbox${i === pin.entered.length && pin.stage !== 'busy' ? ' cur' : ''}`}>
+            {i < pin.entered.length ? '•' : i === pin.entered.length && pin.stage !== 'busy' ? pin.digit : ''}
+          </span>
+        ))}
+      </div>
+      {pin.error && <div className="hint note"><b>{pin.error}</b></div>}
+    </div>
+  </div>
+)
+
+const Settings = ({ ui, stats, vehicle, network, web, netRules, pinNotice, netBusy, holding, lastKey, streaming, streamLabel, settings, reloadPending }: Pick<NativeUiProps, 'ui' | 'stats' | 'vehicle' | 'network' | 'web' | 'netRules' | 'pinNotice' | 'netBusy' | 'holding' | 'lastKey' | 'streaming' | 'streamLabel' | 'settings' | 'reloadPending'>) => {
   const focus = ui.focus
   const tab = ui.tab.settings
+
+  if (tab === 'options' && ui.pin) return <PinPad pin={ui.pin} />
 
   if (tab === 'options' || tab === 'carplay') {
     const items = SETTINGS_TABS.find(t => t.id === tab)!.items
@@ -299,16 +371,17 @@ const Settings = ({ ui, stats, vehicle, network, web, netBusy, holding, lastKey,
         <div className="card opts">
           <h3>{tab === 'options' ? 'Options' : 'CarPlay'}</h3>
           {keys.map(k => (
-            <OptionRow key={k} k={k} settings={settings} focus={focus} />
+            <OptionRow key={k} k={k} settings={settings} focus={focus} paused={k === 'carplayEnabled' && netRules.hold.active ? `Paused: handbrake on at ${netRules.hold.network ?? 'this network'}. Release it to resume.` : null} />
           ))}
           {tab === 'options' && <WebRow web={web} focus={focus} />}
+          {tab === 'options' && <PinRow web={web} focus={focus} notice={pinNotice} />}
         </div>
         {tab === 'carplay' && <ReloadNote pending={reloadPending} />}
       </div>
     )
   }
 
-  if (tab === 'network') return <NetworkPage network={network} netBusy={netBusy} focus={focus} />
+  if (tab === 'network') return <NetworkPage network={network} netRules={netRules} netBusy={netBusy} focus={focus} />
 
   if (tab === 'display') return focus.startsWith('acc:') ? <AccentPicker focus={focus} current={settings.accent} /> : <DisplayPage focus={focus} settings={settings} />
 
@@ -610,7 +683,8 @@ const useVsaPopup = (vehicle: VehicleData | null, seconds: number) => {
 }
 
 export const NativeUi = (props: NativeUiProps) => {
-  const { ui, streaming, phone, settings, reloadPending, dongle, linkStatus, stats, vehicle, network, web, netBusy, holding, power, lastKey, streamLabel } = props
+  const { ui, streaming, phone, settings, reloadPending, dongle, linkStatus, stats, vehicle, network, web, netRules, pinNotice, netBusy, holding, power, lastKey, streamLabel } = props
+  const held = settings.carplayEnabled && netRules.hold.active
   const clock = useClock(settings.clock)
   const popGear = useGearPopup(vehicle, settings.gearPopup)
   const popVsa = useVsaPopup(vehicle, settings.vsaPopup)
@@ -636,7 +710,7 @@ export const NativeUi = (props: NativeUiProps) => {
                 <>
                   <div className="strip">
                     <span className="title">{TITLES[ui.panel]}</span>
-                    {settings.carplayEnabled ? (
+                    {settings.carplayEnabled && !held ? (
                       <>
                         <span className={`pill ${dongle ? 'ok' : 'off'}`}>
                           <i />
@@ -648,9 +722,9 @@ export const NativeUi = (props: NativeUiProps) => {
                         </span>
                       </>
                     ) : (
-                      <span className="pill off">
+                      <span className={`pill ${held ? 'warn' : 'off'}`}>
                         <i />
-                        CarPlay off
+                        {held ? 'CarPlay paused' : 'CarPlay off'}
                       </span>
                     )}
                     {settings.driveLog !== 'off' && (
@@ -669,11 +743,11 @@ export const NativeUi = (props: NativeUiProps) => {
                   <Rail panel={ui.panel} focus={ui.focus} />
                   {ui.panel !== 'carplay' && <TabBar ui={ui} />}
                   {ui.panel === 'settings' ? (
-                    <Settings ui={ui} stats={stats} vehicle={vehicle} network={network} web={web} netBusy={netBusy} holding={holding} lastKey={lastKey} streaming={streaming} streamLabel={streamLabel} settings={settings} reloadPending={reloadPending} />
+                    <Settings ui={ui} stats={stats} vehicle={vehicle} network={network} web={web} netRules={netRules} pinNotice={pinNotice} netBusy={netBusy} holding={holding} lastKey={lastKey} streaming={streaming} streamLabel={streamLabel} settings={settings} reloadPending={reloadPending} />
                   ) : ui.panel === 'vehicle' ? (
                     <VehiclePage tab={ui.tab.vehicle} data={vehicle} settings={settings} demo={vehicleDemo} />
                   ) : (
-                    settings.carplayEnabled ? <Waiting dongle={dongle} linkStatus={linkStatus} phone={phone} /> : <CarplayOff />
+                    held ? <CarplayHeld network={netRules.hold.network} /> : settings.carplayEnabled ? <Waiting dongle={dongle} linkStatus={linkStatus} phone={phone} /> : <CarplayOff />
                   )}
                 </>
               )}

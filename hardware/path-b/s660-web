@@ -3,17 +3,32 @@
 #   s660-web          switch it on (if it is off) and print its address and login PIN
 #   s660-web status   print the same without switching anything
 #   s660-web off      switch it off
+#   s660-web pin      set a fixed login PIN, without the old one (for a forgotten PIN; asks twice, nothing is echoed)
+#   s660-web pin clear  back to a single-use PIN shown on the screen
 # It talks to the kiosk's local API (s660-api.js, 127.0.0.1:3000), the same calls Settings > Options makes.
-# The PIN is single use: after a login, run s660-web again for the next one. The server switches itself off
-# after 30 minutes unused and at every boot.
+# Until a fixed PIN is set, the PIN is single use: after a login, run s660-web again for the next one. The server
+# switches itself off after 30 minutes unused and at every boot, except on a Wi-Fi network marked "Always enable
+# web server" (BUILD_NOTES §46).
 set -euo pipefail
 API=http://127.0.0.1:3000/api/webadmin
+KIOSK_DIR=${KIOSK_DIR:-$HOME/carplay-kiosk}
+
+if [ "${1:-}" = pin ]; then
+  if [ "${2:-}" = clear ]; then
+    exec node "$KIOSK_DIR/web-admin.js" clear-pin
+  fi
+  read -r -s -p "New 6-digit PIN: " a; echo
+  read -r -s -p "Again: " b; echo
+  [ "$a" = "$b" ] || { echo "s660-web: the two PINs differ; nothing changed" >&2; exit 1; }
+  printf '%s\n' "$a" | node "$KIOSK_DIR/web-admin.js" set-pin
+  exit
+fi
 
 case "${1:-on}" in
   on) out=$(curl -sf -X POST -H 'x-s660-ui: 1' -H 'content-type: application/json' -d '{"enabled":true}' "$API") ;;
   off) out=$(curl -sf -X POST -H 'x-s660-ui: 1' -H 'content-type: application/json' -d '{"enabled":false}' "$API") ;;
   status) out=$(curl -sf "$API") ;;
-  *) echo "usage: s660-web [on|status|off]" >&2; exit 2 ;;
+  *) echo "usage: s660-web [on|status|off|pin [clear]]" >&2; exit 2 ;;
 esac || { echo "s660-web: the kiosk is not answering on 127.0.0.1:3000 (is carplay.service running?)" >&2; exit 1; }
 
 python3 -c '
@@ -25,6 +40,12 @@ if not s["enabled"]:
 print("Web interface: on")
 for u in s["urls"] or ["(no network address yet: is Wi-Fi or the phone tethering up?)"]:
     print("  " + u)
-print("  PIN " + s["pin"] + "   (single use: run s660-web again after you log in)")
-print("It switches itself off after 30 minutes unused, and at the next boot.")
+if s.get("pinFixed"):
+    print("  Log in with your fixed PIN   (forgotten it? s660-web pin)")
+else:
+    print("  PIN " + s["pin"] + "   (single use: run s660-web again after you log in)")
+if s.get("auto"):
+    print("It stays on while the unit is on \"" + s["auto"] + "\" (Always enable web server).")
+else:
+    print("It switches itself off after 30 minutes unused, and at the next boot.")
 ' "$out"

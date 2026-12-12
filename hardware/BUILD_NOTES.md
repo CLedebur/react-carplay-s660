@@ -3081,3 +3081,156 @@ and logins are SSH key only. Anything that runs code as `s660` is root by design
   child process, one log at a time, on the first visit to the page; each is kept in `/persist/ui/drives/` (deleted when
   the recorder deletes its log). A 325 MB log takes about 45 s on the CM4. Tested with `s660-drives.test.js` and
   checked against the 2026-11-03 drive (18.4 km, 133 km/h, 29 AHA, 1 VSA, 3 ABS, the one stall).
+
+## 46. 2026-12-12 — Battery thresholds; per-network rules (garage CarPlay stop, web always on); fixed web PIN; WireGuard
+
+### 46.1 Battery "Low" / "Very Low" (engine stopped)
+
+The engine-stopped labels used the textbook **resting** table (12.6 / 12.4 / 12.1 V) and called a car that started
+normally "VERY LOW". The reading is not a resting voltage: with the ignition on, the ECU, the fuel pump's prime, the
+blower and this unit load the battery, and PID 42 is measured at the ECU. Every engine-data log on `/persist/can/drives`
+(2026-11-02 to 2026-12-12) was paired with PID 0C:
+
+- After key-on the voltage falls 0.25–0.4 V in about 20 s, then settles (2026-11-08: 12.97 → 12.24 V in 40 s;
+  2026-12-12: 11.84 → 11.59 V in 9 s).
+- Engine-stopped medians drift down over the month: 12.7–12.9 V (early November, after the trickle charger) →
+  12.0 V (12-04, 12-05) → 11.66 V (12-06) → 11.56 V, minimum 11.34 V (12-12). The car started on 12-12 and charged at
+  14.3 V. The battery is **not** flat, but this is a real downward trend, not noise: check the trickle charger.
+- Running: 14.2–14.5 V once warm, as before.
+
+`vehicle.ts` `STOPPED_V` moves the table down by about 0.35 V: FULL ≥ 12.3, GOOD ≥ 11.9, LOW ≥ 11.2, VERY LOW below.
+11.4 V now shows **LOW** (amber), not VERY LOW (red). The Battery tab's bar starts at 11 V so such readings are on it.
+
+### 46.2 Per-network rules (`s660-netrules.js`, a sixth kiosk server file)
+
+Set per saved network on the web interface's **Wi-Fi** page, kept in `/persist/ui/networks.json`, applied every 3 s
+by `s660-netrules.js` (required by `s660-api.js`, optional like `s660-can.js`):
+
+- **Stop CarPlay while connected to this network.** The garage is below ground with no mobile signal: with CarPlay
+  running, the phone leaves the home Wi-Fi for the dongle's and goes offline. While the unit is on such a network
+  **and** the CAN handbrake bit (0x1A6) has been on for 3 s, `GET /api/netrules` reports `hold.active`, and the app
+  treats CarPlay exactly as Settings > CarPlay > off (page reload, dongle never started), with its own "CarPlay is
+  paused" page and strip pill. Releasing the handbrake ends it at once. The hold is never saved, so a power cut cannot
+  leave CarPlay off. With no CAN data (ignition off, adapter unplugged) there is no hold. The app waits for the first
+  `/api/netrules` answer before starting the dongle; otherwise every hold-triggered reload would start CarPlay for a
+  moment and reload again.
+- **Always enable web server while connected to this network.** The web interface (port 8080) switches itself on, with
+  no idle time-out, and goes off when the unit leaves the network if it was started that way. Switched off by hand on
+  that network, it stays off until the unit leaves. After three PIN lockouts it stays off, auto-on included, until it
+  is switched on at the unit or over SSH.
+- **Do not connect to VPN while on this network** (added the same day). The chosen WireGuard profile stays down on that
+  network even with "Connect when: any link", so the unit never tunnels back into the home LAN it is already on.
+  Tested live with a dummy profile on "always": up on the home Wi-Fi with the rule off, down within one 3 s check with
+  it on.
+
+### 46.3 Fixed web PIN
+
+With the server on by itself on the bench there may be no screen to read a single-use PIN from. A fixed 6-digit PIN can
+now be set; only its scrypt hash is stored (`/persist/ui/web-pin.json`, mode 600), and it is read on every login.
+- **Knob:** Settings > Options > Web interface PIN. A full-screen PIN pad: turn picks the digit, push takes it, BACK
+  takes it back (or leaves). With a fixed PIN set, the current one is asked for and checked first
+  (`POST /api/webadmin/pin {"check"}`), then the new one twice. Saving logs every web session out.
+- **SSH (forgotten PIN):** `s660-web pin` (asks twice, no echo) or `s660-web pin clear` (back to single-use).
+Until one is set nothing changes: the screen shows a fresh single-use PIN each time.
+
+### 46.4 WireGuard
+
+NetworkManager 1.52 has WireGuard built in and the kernel ships `wireguard.ko`, so no package is added. Profiles are
+NetworkManager connections, which already live on `/persist/nm-connections` (bind mount), so they outlive the overlay.
+- Web interface **VPN** page: paste a wg-quick `.conf`, name it (saved as `wg-<name>`, also its interface name),
+  imported with `nmcli con import type wireguard` from a 600 temp file that is deleted at once, then set
+  `autoconnect no`. PreUp/PostUp/PreDown/PostDown/SaveConfig lines are refused (wg-quick scripts, never run).
+- At most one is chosen. `s660-netrules.js` brings it up when the unit is online through the phone's Bluetooth
+  tethering (default) or through any link (option), takes it down otherwise, and retries a failed start each minute.
+- For Home Assistant only, set the peer's AllowedIPs to the home subnet; 0.0.0.0/0 sends everything home.
+- Verified on the unit with a dummy profile (TEST-NET endpoint, 10.99.0.0/24): import, autoconnect off, up on "any
+  link" over Wi-Fi (`wg-e2etest` interface UP), down again on "tethering only", delete. **Not yet tried against the
+  real Home Assistant server over the phone's tethering.**
+- **Upload a .conf** (added the same day): the VPN page's file picker reads the file in the browser into the paste
+  box, and its file name into Name if that is empty. Nothing is uploaded until Save profile, so it goes through the
+  same checks as a paste.
+
+- **Edit a profile** (added the same day): each profile on the VPN page has an Edit box showing it as a wg-quick
+  .conf, rebuilt from NetworkManager's keyfile. The private and preshared keys are shown as `(unchanged)` and never
+  reach the page; on save they are put back (a preshared key by its peer's PublicKey). Saving imports the new version
+  under a temporary `wg-tmpXXXXXX` name first (so NetworkManager has accepted it before anything is removed), then
+  deletes the old one and renames the new one to its name. Tested live with a dummy profile (`web-admin.test.js`
+  covers the conversion).
+
+### 46.4a Drive summaries: worked out in the background, and clock jumps removed (2026-12-12)
+
+- **Background:** `s660-drives.js` `background()` (started by `s660-api.js`) looks 2 min after the server starts and
+  then every 5 min, and queues every finished drive with no summary, newest first. A summary that fails is not retried
+  in the background (opening the drive's page still retries). The worker runs under `ionice -c3 nice -n 19`, so it is
+  fine during a later drive. On the first live run it summarised 27 waiting drives within seconds.
+- **Clock jumps:** the drive of 2026-12-04 11:58 showed **23 h 22 min**. It was really 7.7 min on **12-05 11:13**: the
+  Pi has no battery clock, so it booted on the last saved time (12-04 11:58), stayed offline for the first 7 min, and
+  timesyncd jumped it a day forward at 11:20:58, mid-drive. The 22 empty hours in the log were the jump, not time
+  passing (the journal of that boot has no entries in between). Because the recorder ends a file after 10 s of a quiet
+  bus, any gap over 30 s between frames (or any step back over 2 s) inside one log is now treated as the clock moving:
+  it is taken out of every figure, the start and end are moved onto the corrected clock, and the Drives list shows
+  and sorts by the corrected date. The drive page says when a correction was made. `VERSION` went to 2, so every
+  summary is worked out again in the background.
+- **The boot's clock log** (same day): a jump is only visible inside a recording if it happens during one. The recorder
+  (`s660-drive-log`) now also keeps `clock-<boot tag>.jsonl` in the drives folder: a line at start and one whenever
+  the wall clock moves more than 2 s against `CLOCK_MONOTONIC`, `{"mono": s, "off": wall - mono}`. The last line is
+  the boot's corrected clock. A summary first removes any jump inside the recording, then finds the stretch of that
+  log the recording ended in and moves it by the difference to the last line, so a drive that ended before the Pi got
+  online gets its real date too. A summary is worked out again when its boot's clock log grows (`clockBytes`).
+  `VERSION` 3. Tested: a +300 s move with timesyncd stopped and its -300 s correction were both logged within the
+  1 s tick. Note: timesyncd puts back a manual `date -s` within milliseconds while it runs, so stop it to test.
+- Ending a drive when the engine stops was considered and not done: that drive had the engine running on both sides of
+  the jump, so it would not have helped.
+
+### 46.4b Speed and distance in miles (2026-12-12)
+
+Settings > Options > **Speed and distance**: `km/h · km` (default) or `mph · miles`, for British cars
+(`distanceUnits`, `km` | `mi`). The car still reports km and km/h; only what is shown changes: on the unit, the
+Vehicle panel's speed, wheel speeds and odometer; on the web interface, the live vehicle data (speed, wheels, range,
+odometer; the dash's economy becomes UK mpg, 1 km/L = 2.8248 mpg) and the Drives list and drive pages (distance, top
+speed, odometer, the speed chart). Fuel stays in litres, as UK pumps sell it.
+
+### 46.4c Settings page groups, colour picker, CarPlay day/night (2026-12-12)
+
+- The web interface's Settings page is in groups (`SETTING_GROUPS` in `web-admin.js`): CarPlay, Display and units,
+  Pop-ups, Controls, Drive recording. The highlight colour is a list with each paint's swatch, like the unit's own
+  picker, instead of a native drop-down (which cannot show colours); it fills a hidden input, so saving is unchanged.
+- Wording: "Enable CarPlay" (Enabled / Disabled), the pop-ups' first choice is "Off", then "1 second" … "5 seconds".
+- **CarPlay day/night mode** replaces the on/off night mode: `auto` (default), `day`, `night`. Auto follows the
+  car's lights, like a factory head unit's illumination wire: night once the parking lights or headlights are on,
+  day once they are off, each held 3 s first so a high-beam flash never flips it (`nightMode.ts`, unit-tested). With
+  Auto chosen the vehicle data is polled at least every 2 s, CarPlay included. A saved `true` becomes Night and
+  `false` becomes Auto (`readSettings` in `s660-api.js`). Not yet seen in the car at dusk.
+- The web interface's accent (links, outlines, the "Saved." box, charts) follows the highlight colour. On the dark
+  page the paint is lightened, on the light page darkened, only as far as needed to read at 4.5:1 (`accentCss` in
+  `web-admin.js`), so Night Hawk Black shows as grey on the dark page and Star White as grey on the light one.
+
+### 46.5 Not yet verified in the car
+
+The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
+ignition on in the garage: CarPlay should stop about 3 s after the handbrake is on (on a marked network), and start
+again when it is released.
+
+## 47. 2026-12-12 — Knob filter and Knob sensitivity (Settings > Options)
+
+Complaint: in CarPlay the smallest knob movement moves the selection, worst when pushing. Nothing filtered the knob:
+each OPERA `42 0A`/`42 0B` message became one 25 ms arrow-key pulse on the Pico and one CarPlay step.
+
+**Recording** (read-only, `/dev/input/…OPERA_MITM…-event-kbd` with kernel timestamps; 58 events). One detent always sends
+exactly **one** message: the panel is not double-counting. Ten deliberate pushes (held 80–216 ms) had no turn during
+or just before them. The strays that did show: a second same-way click **88 and 104 ms** after a lone deliberate
+click (deliberate spins never came faster than ~230 ms apart), and an other-way click **296 ms** after a click (the
+hand settling).
+
+**`knobFilter.ts`**, applied in `App.tsx` before the native UI and CarPlay. Every rule only drops a click; nothing is
+delayed:
+1. A same-way click within 150 ms of a lone click (one after ≥ 0.5 s still) is dropped.
+2. An other-way click within 350 ms of the last kept click is dropped.
+3. Turns while the knob is pushed, and for 150 ms after release, are dropped.
+Replaying the recording (`knobFilter.test.ts`) drops exactly the three strays above and keeps every other click.
+
+**Knob sensitivity: Low** (Settings > Options, and the web interface's Settings): two kept clicks the same way, within
+1.5 s, make one step. This is the only answer to a light brush that really moves one detent, which the electronics
+cannot tell from a deliberate click.
+
+Not yet judged in the car.
