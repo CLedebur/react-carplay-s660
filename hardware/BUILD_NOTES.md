@@ -3251,6 +3251,16 @@ Not yet judged in the car.
 - **One npm package:** `mqtt` 5.17.0, pinned in `hardware/path-b/package.json`. The Pi runs Node 20 (no built-in
   WebSocket client). It is the first package of the kiosk server files.
 
+- **Cloudflare is optional (added the same day).** The web page offers two routes (`route` in `ha.json`):
+  *Through Cloudflare Tunnel* (`wss://` only, service token required) or *Directly*, over the WireGuard tunnel of
+  §46 or on the home network (`mqtt://`, `mqtts://`, `ws://` or `wss://`, no Cloudflare headers). A file without
+  `route` reads as Cloudflare. The page warns when a direct address is not encrypted. It does **not** hold a plain
+  `mqtt://` connection back until the VPN is up: the login can only publish under `s660/#` (the ACL), and someone would
+  need a broker at the same private address on the network the car is on to catch it. Revisit if that changes.
+- **The web page carries the whole setup** as numbered steps (a "Step-by-step setup" box, open until HA is set up):
+  Mosquitto login, ACL, Cloudflare or WireGuard, the integration, this page, the checks, an automation example with
+  the time check and the ack, trying it in the car, and the stolen-unit steps.
+
 ### 48.2 Files
 
 - `hardware/path-b/s660-ha.js` (the seventh kiosk server file, optional): connection, discovery (device "S660":

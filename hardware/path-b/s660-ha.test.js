@@ -77,6 +77,32 @@ test('connect: service-token headers, a will, and no queueing of QoS 0', () => {
   h.stop()
 })
 
+test('route: Cloudflare is optional; direct (WireGuard or home) sends no Cloudflare headers', () => {
+  const file = tmpFile()
+  // An old file without `route` reads as Cloudflare, so an existing setup keeps working.
+  configured(file)
+  assert.strictEqual(ha.readConfig(file).route, 'cloudflare')
+  // Through Cloudflare, the token is required and the address must be wss://.
+  ha.writeConfig({ cfSecret: '', cfId: '' }, file)
+  assert.strictEqual(ha.isConfigured({ ...ha.readConfig(file), cfId: '' }), false)
+  assert.throws(() => ha.writeConfig({ url: 'mqtt://192.168.1.10:1883' }, file), /wss:/)
+  // Direct: no token needed, plain mqtt:// allowed.
+  ha.writeConfig({ route: 'direct', url: 'mqtt://192.168.1.10:1883', cfId: '' }, file)
+  const c = ha.readConfig(file)
+  assert.strictEqual(ha.isConfigured({ ...c, cfSecret: '' }), true)
+  assert.strictEqual(ha.isEncrypted(c.url), false)
+  assert.strictEqual(ha.isEncrypted('mqtts://ha.lan:8883'), true)
+  assert.throws(() => ha.writeConfig({ url: 'http://192.168.1.10' }, file))
+  const m = fakeMqtt()
+  const h = ha.createHomeAssistant({ connect: m.connect, configFile: file })
+  h.reload()
+  assert.strictEqual(m.calls.url, 'mqtt://192.168.1.10:1883')
+  assert.deepStrictEqual(m.calls.opts.wsOptions.headers, {})
+  assert.strictEqual(h.status().route, 'direct')
+  assert.strictEqual(h.status().cfExpires, null) // no token, no expiry warning
+  h.stop()
+})
+
 test('not configured: no connection at all', () => {
   const m = fakeMqtt()
   const h = ha.createHomeAssistant({ connect: m.connect, configFile: tmpFile() })

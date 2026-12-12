@@ -12,8 +12,18 @@ Home Assistant's own rights.
 
 ## How it fits together
 
+The car reaches the broker one of two ways (chosen on the unit's web page, Home Assistant):
+
+- **Cloudflare Tunnel** (optional): `wss://` through Cloudflare with an Access service token. Works on any
+  connection, with no VPN.
+- **Directly**: over the unit's WireGuard tunnel (its VPN page) or on the home network, for example
+  `mqtt://192.168.1.10:1883`. No Cloudflare.
+
+The web page has the whole setup as numbered steps. This README is the same, with more detail.
+
 ```
 car (Pi) --wss--> Cloudflare (Access: service token) --tunnel--> Mosquitto add-on :1884
+car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto add-on :1883
                                                                       |
                                                     Home Assistant MQTT integration
                                                                       |
@@ -88,7 +98,9 @@ Do these in order.
 
 The `/share` folder is reachable with the Samba add-on, or the SSH add-on at `/share`.
 
-### 3. Cloudflare Tunnel and Access
+### 3. Cloudflare Tunnel and Access (optional)
+
+Skip this step if the car reaches Home Assistant over WireGuard instead: see "3b" below.
 
 1. In **Cloudflare Zero Trust > Networks > Tunnels**, open your tunnel.
 2. Add a public hostname:
@@ -114,6 +126,19 @@ The `/share` folder is reachable with the Samba add-on, or the SSH add-on at `/s
 
 Cloudflare closes a WebSocket that is idle for about 100 s. The car's MQTT keepalive
 must be shorter than that.
+
+### 3b. WireGuard instead of Cloudflare
+
+1. On the unit's web interface, **VPN** page: add the WireGuard profile and choose it. Its `AllowedIPs`
+   must include Home Assistant's address.
+2. Choose when it connects. The default is only on the phone's Bluetooth tethering; choose
+   **On any connection (Wi-Fi too)** to reach Home Assistant from other Wi-Fi networks as well.
+3. At home the car reaches the broker without the VPN. You can mark the home Wi-Fi
+   **Do not connect to VPN while on this network**.
+4. On the Home Assistant page choose **Directly** and use `mqtt://<Home Assistant IP>:1883`.
+
+`mqtt://` is not encrypted. Over WireGuard the tunnel encrypts it, and at home it stays on your own
+network. If the broker has a TLS certificate, `mqtts://<address>:8883` is encrypted on its own.
 
 ### 4. Install the integration
 
@@ -276,7 +301,7 @@ actions:
 Do steps 1 and 2 at once. Each one alone is not enough: a revoked token stops new
 connections, but a connection that is already open can stay up until the broker restarts.
 
-1. **Revoke the Cloudflare service token.** Zero Trust > Access > Service credentials >
+1. **Revoke the Cloudflare service token** (if you use Cloudflare). Zero Trust > Access > Service credentials >
    Service Tokens > `s660-car` > Revoke (or Delete).
 2. **Change the Mosquitto password.** Add-ons > Mosquitto broker > Configuration: give
    `s660` a new password. Save, then restart the add-on. The restart drops every open

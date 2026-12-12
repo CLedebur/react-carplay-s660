@@ -14,8 +14,11 @@
 //   s660/backfill          hourly statistics rebuilt from the drive recordings (QoS 1), for the hardware/ha integration
 //   s660/backfill/ack      its answer: {"batch","ok"}; only then are those hours marked as sent
 //
-// The transport is MQTT over secure WebSockets (wss://) through Cloudflare Tunnel, so it works on any uplink (home
-// Wi-Fi, the phone's tethering, any other Wi-Fi) with no VPN. The service token goes in two request headers.
+// Two ways to reach the broker (`route`):
+//   cloudflare  MQTT over secure WebSockets (wss://) through Cloudflare Tunnel, so it works on any uplink with no VPN.
+//               An Access service token goes in two request headers.
+//   direct      straight to the broker's own address: over the WireGuard tunnel (s660-netrules.js), or on the home
+//               network. mqtt://, mqtts://, ws:// or wss://. No Cloudflare headers.
 'use strict'
 const fs = require('fs')
 const os = require('os')
@@ -50,10 +53,11 @@ const TOPIC = {
 // ---- configuration: /persist/ui/ha.json, mode 600 (it holds the MQTT password and the service token's secret)
 const defaults = () => ({
   enabled: false,
-  url: '', // wss://mqtt.example.org
+  route: 'cloudflare', // or 'direct' (WireGuard or the home network)
+  url: '', // wss://mqtt.example.org, or for direct for example mqtt://192.168.1.10:1883
   username: '',
   password: '',
-  cfId: '', // Cloudflare Access service token: client id ...
+  cfId: '', // Cloudflare Access service token (route cloudflare only): client id ...
   cfSecret: '', // ... and secret
   cfExpires: null, // YYYY-MM-DD, shown on the web page so the token does not run out unnoticed
   labels: ['Shortcut 1', 'Shortcut 2', 'Shortcut 3'],
@@ -63,6 +67,7 @@ const readConfig = (file = CONFIG_FILE) => {
   try {
     const f = JSON.parse(fs.readFileSync(file, 'utf8'))
     const c = { ...defaults(), ...f }
+    if (!ROUTES.includes(c.route)) c.route = 'cloudflare'
     c.labels = defaults().labels.map((l, i) => (Array.isArray(f.labels) && typeof f.labels[i] === 'string' && f.labels[i].trim()) || l)
     return c
   } catch {
@@ -71,12 +76,19 @@ const readConfig = (file = CONFIG_FILE) => {
 }
 
 const SECRETS = ['password', 'cfSecret']
+const ROUTES = ['cloudflare', 'direct']
+// TLS on the address itself. Through Cloudflare it is always wss://; direct over WireGuard the tunnel encrypts anyway.
+const isEncrypted = url => /^(mqtts|wss):\/\//i.test(url || '')
 // Merges `changes` into the saved file. A secret sent back as "(unchanged)" or empty keeps the stored one.
 const writeConfig = (changes, file = CONFIG_FILE) => {
   const old = readConfig(file)
   const next = { ...old, ...changes }
   for (const k of SECRETS) if (changes[k] === undefined || changes[k] === UNCHANGED || changes[k] === '') next[k] = old[k]
-  if (next.url && !/^wss?:\/\/[^\s/]+/.test(next.url)) throw new Error('the broker address must start with wss://')
+  if (!ROUTES.includes(next.route)) next.route = 'cloudflare'
+  if (next.url && next.route === 'cloudflare' && !/^wss:\/\/[^\s/]+/i.test(next.url))
+    throw new Error('Through Cloudflare the broker address must start with wss://')
+  if (next.url && next.route === 'direct' && !/^(mqtts?|wss?):\/\/[^\s/]+/i.test(next.url))
+    throw new Error('The broker address must start with mqtt://, mqtts://, ws:// or wss://')
   next.labels = defaults().labels.map((l, i) => String((next.labels || [])[i] || l).trim().slice(0, 24) || l)
   const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 })
@@ -91,7 +103,7 @@ const publicConfig = c => {
   return out
 }
 
-const isConfigured = c => !!(c.enabled && c.url && c.username && c.password)
+const isConfigured = c => !!(c.enabled && c.url && c.username && c.password && (c.route === 'direct' || (c.cfId && c.cfSecret)))
 
 // ---- MQTT discovery: what HA learns about the car
 const DEVICE = { identifiers: ['s660'], name: 'S660', manufacturer: 'Honda', model: 'S660 head unit' }
@@ -325,7 +337,7 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
       lastError = null
       return
     }
-    const headers = cfg.cfId && cfg.cfSecret ? { 'CF-Access-Client-Id': cfg.cfId, 'CF-Access-Client-Secret': cfg.cfSecret } : {}
+    const headers = cfg.route === 'cloudflare' ? { 'CF-Access-Client-Id': cfg.cfId, 'CF-Access-Client-Secret': cfg.cfSecret } : {}
     const c = mqttConnect()(cfg.url, {
       username: cfg.username,
       password: cfg.password,
@@ -428,7 +440,9 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
       connectedSince,
       lastError,
       labels: cfg.labels,
-      cfExpires: cfg.cfExpires,
+      route: cfg.route,
+      encrypted: isEncrypted(cfg.url),
+      cfExpires: cfg.route === 'cloudflare' ? cfg.cfExpires : null,
       backfill: { ...backfillInfo, sending: !!inFlight },
     }
   }
@@ -620,6 +634,8 @@ module.exports = {
   writeConfig,
   publicConfig,
   isConfigured,
+  isEncrypted,
+  ROUTES,
   discoveryMessages,
   stateFrom,
   mergeHours,
