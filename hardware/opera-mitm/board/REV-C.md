@@ -421,6 +421,20 @@ None is open. Made on 2026-12-05:
 12. Bench, K1 energised: `TXp` at J1 pin 1 reads about 4.2 V, and the panel still pulls it
     to a clean LOW through the 4.7k R9 (§8).
 13. Fan label currents: sum below 2.0 A (§9).
+14. Ribbon path in the case (added 2026-12-12). The case holds the Buddy Board and the TOFU
+    back to back. The pinout needs **no** change for this: a ribbon cable joins pin 1 to
+    pin 1 in any position (only a rigid stack connector would exchange the rows). Do this
+    paper test together with check 2: put a 1:1 print of the Buddy Board and the real TOFU
+    back to back, in the position the case uses, and connect a real 40-way ribbon.
+    - Pin 1 of J105 (`+3V3`) must meet pin 1 of the TOFU header (the header corner nearest
+      the USB ports). Mark pin 1 on the TOFU. A socket turned 180° at the TOFU end puts TOFU
+      pin 2 (`+5V`) on J105 pin 39 (`GND`): a short of the 5 V supply.
+    - With the TOFU header on the J105 side, pin 1 is at the front end on both boards, so
+      the ribbon needs no twist. But J105 pin 1 is 15.2 mm from the front corner, and the
+      TOFU's pin 1 is about 30 mm from it (estimated from a photograph, not measured). The
+      ribbon then needs a fold to move about 15 mm sideways. Measure the offset, the ribbon
+      length for the fold, and the space in the case.
+    - If the fold does not fit, change the ribbon. The board does not change.
 
 ## 15. Differences between the schematic and the first issue of this file
 
