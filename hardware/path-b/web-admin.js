@@ -171,7 +171,7 @@ li.net .top{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}li.net .top
 .tag{border:1px solid var(--line);border-radius:12px;padding:0 8px;font-size:14px;color:var(--dim)}.tag.ok{color:var(--ok);border-color:var(--ok)}
 .bars{letter-spacing:1px;font-size:16px}.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .acts form{display:inline-flex;gap:6px;align-items:center;margin:0}.acts button,.acts summary{padding:6px 12px;font-size:16px}
-summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}
+summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}button.on{border-color:var(--accent)}.vedit{margin-top:10px;border-top:1px solid var(--line);padding-top:4px}.vedit p{margin:8px 0}
 details form{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}details input{width:auto;flex:1;min-width:10em}
 .card{border:2px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}.card.focus{border-color:var(--accent)}
 .toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:#000;padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
@@ -690,10 +690,11 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
         const tag = p.up ? '<span class="tag ok">● connected</span>' : chosen ? '<span class="tag">chosen · waiting for its connection</span>' : ''
         return `<li class="net"><div class="top"><b>${esc(p.name)}</b>${tag}</div><span class="dim">Address ${esc(field('ipv4.addresses'))} · DNS ${esc(field('ipv4.dns'))}</span><div class="acts">
 ${chosen ? '' : `<form data-ajax method="post" action="/vpn/use">${hidden('name', p.name)}<button>Use this one</button></form>`}
+<button type="button" onclick="var e=this.closest('li').querySelector('.vedit');e.hidden=!e.hidden;this.classList.toggle('on',!e.hidden)">Edit</button>
 <form data-ajax data-confirm="Delete ${esc(p.name)}? Its keys are deleted with it." method="post" action="/vpn/delete">${hidden('name', p.name)}<button class="danger">Delete</button></form></div>
-<details><summary>Edit</summary><form data-ajax method="post" action="/vpn/edit">${hidden('name', p.name)}<p class="dim">The keys are not shown: leave ${KEPT} to keep them, or paste new ones.</p>
+<div class="vedit" hidden><form data-ajax method="post" action="/vpn/edit">${hidden('name', p.name)}<p class="dim">The keys are not shown: leave ${KEPT} to keep them, or paste new ones.</p>
 <textarea name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px">${esc(confs[i] === null ? '' : keyfileToConf(confs[i]))}</textarea>
-<p><button>Save changes</button></p></form></details></li>`
+<p><button>Save changes</button></p></form></div></li>`
       })
       .join('')
     const headline = !vpn.active
