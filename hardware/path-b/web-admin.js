@@ -912,7 +912,7 @@ ${note('warn', 'Give the application <b>only this one policy</b>. An extra "Allo
 ${note('tip', '<code>mqtt://</code> isn\'t encrypted on its own. That\'s fine inside WireGuard or on your home network. Don\'t point a plain <code>mqtt://</code> address across the open internet.')}</div></div>`)}
 
 ${step(4, 'Install the S660 integration', `
-${why('This small integration does two jobs. It runs the automations you pick for the shortcuts (step 7). And when the car has no signal it saves what it measured, so this fills those gaps in Home Assistant\'s history once the car is back online.')}
+${why('This small integration does two jobs. It runs the automations or scripts you pick for the shortcuts (step 7). And when the car has no signal it saves what it measured, so this fills those gaps in Home Assistant\'s history once the car is back online.')}
 <ol><li>In the same terminal as step 2, paste this and press <b>Enter</b>. It downloads the integration from <a href="${HA_REPO}">the project on GitHub</a> and puts it in Home Assistant's <code>custom_components</code> folder.
 ${paste(HA_INSTALL_CMD)}</li>
 <li>It should finish with a list of files, including <code>__init__.py</code> and <code>manifest.json</code>.</li>
@@ -936,13 +936,13 @@ ${why('Better to find a typo now than in the car.')}
 <li>After your next drive, ${crumb('Settings', 'Tools', 'Statistics')} lists <code>s660:</code> statistics, and this page says <i>Drive history: all sent</i>.</li></ol>`)}
 
 ${step(7, 'Choose what each shortcut runs', `
-${why("Each shortcut in the car only tells Home Assistant <i>shortcut 1 was held</i>. You pick which of your automations that runs, right in Home Assistant. Reuse the ones you already have, whatever they're called.")}
+${why("Each shortcut in the car only tells Home Assistant <i>shortcut 1 was held</i>. You pick which automation or script that runs, right in Home Assistant. Reuse the ones you already have, whatever they're called.")}
 <ol><li>Make sure the S660 integration from step 4 is installed (version 0.2 or later).</li>
 <li>Go to ${crumb('Settings', 'Devices &amp; services', 'S660 head unit')} and select <b>Configure</b>.</li>
-<li>For each shortcut, pick an automation from the list (type to search by its name). Leave one empty if you don't need it yet.</li>
+<li>For each shortcut, pick an automation or a script from the list (type to search by its name). Leave one empty if you don't need it yet.</li>
 <li>Select <b>Submit</b>.</li>
-<li>Reload this page. Under the form, each shortcut now shows <i>Runs in Home Assistant: (your automation)</i>.</li></ol>
-${note('tip', `<b>How it runs:</b> just like the <b>Run actions</b> button in Home Assistant. The automation's actions start straight away, and its own triggers and conditions are skipped. The 30-second check and the reply to the car are built in. If the automation is turned off, the car shows <i>Home Assistant said no</i>.`)}
+<li>Reload this page. Under the form, each shortcut now shows <i>Runs in Home Assistant: (what you picked)</i>.</li></ol>
+${note('tip', `<b>How it runs:</b><ul><li><b>An automation</b> runs like the <b>Run actions</b> button: its actions start straight away, and its own triggers and conditions are skipped. If it's turned off, the car shows <i>Home Assistant said no</i>.</li><li><b>A script</b> simply starts, like selecting <b>Run</b> on it.</li></ul>Either way, the 30-second check and the reply to the car are built in. The car shows <i>Sent</i> once it has started.`)}
 <details class="more"><summary>Advanced: write a separate automation per shortcut instead</summary>
 <p>Only if you want the extra control (your own conditions, say). For a shortcut you do this way, <b>leave its picker empty</b> in Configure, or both will run.</p>
 <ol><li>${crumb('Settings', 'Automations &amp; scenes')} › <b>Create automation</b> › <b>Create new automation</b>.</li>
@@ -1025,8 +1025,8 @@ ${input('cfId', 'Client ID <span class="dim">(ends in .access)</span>', c.cfId)}
 ${input('cfSecret', 'Client secret', c.cfSecret ? KEPT : '', 'type="password"')}
 ${input('cfExpires', 'Expires on', c.cfExpires || '', 'type="date"')}</div>
 <h2>Shortcuts</h2>
-<p>Each shortcut has two parts: the <b>name on the button in the car</b> (set here), and the <b>automation it runs</b> (picked in Home Assistant, so the car itself can never choose what runs).</p>
-<p class="dim">To pick the automations: ${crumb('Settings', 'Devices &amp; services', 'S660 head unit')} › <b>Configure</b> (see step 7 of the guide).</p>
+<p>Each shortcut has two parts: the <b>name on the button in the car</b> (set here), and the <b>automation or script it runs</b> (picked in Home Assistant, so the car itself can never choose what runs).</p>
+<p class="dim">To pick them: ${crumb('Settings', 'Devices &amp; services', 'S660 head unit')} › <b>Configure</b> (see step 7 of the guide).</p>
 ${[0, 1, 2].map(i => {
   const r = st.runs ? st.runs[i] : undefined
   const runs = r === undefined

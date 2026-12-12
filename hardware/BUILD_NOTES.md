@@ -3284,9 +3284,10 @@ Not yet judged in the car.
 - **Commands are never queued.** QoS 0 (with QoS 1 the client resends an unacknowledged message after a reconnect,
   so a garage door could open minutes later) and `queueQoSZero: false`. Each carries `ts`; HA ignores a command more
   than 30 s off (`abs`, so a wrong car clock fails safe).
-- **Which automation a shortcut runs is chosen in Home Assistant**, never on the car (2026-12-12): S660 head unit >
-  Configure has three automation pickers. The integration checks the press, calls `automation.trigger` (actions only,
-  like Run actions) and answers the car. The car's web page sets only the button name, and shows the mapping from
+- **What a shortcut runs is chosen in Home Assistant**, never on the car (2026-12-12): S660 head unit > Configure has
+  three pickers, each an automation or a script. The integration checks the press, starts it (`automation.trigger`,
+  actions only, like Run actions; or `script.turn_on`, in the background) and answers the car. A script's state is
+  `off` whenever it is idle, so only an automation is refused for being off. The car's web page sets only the button name, and shows the mapping from
   the retained `s660/shortcuts` (ACL: `topic read s660/shortcuts`). Rejected: typing the automation's name on the
   car's page, because a stolen login could then ask for any automation. A hand-written automation on the device
   trigger still works for a shortcut left empty in Configure.

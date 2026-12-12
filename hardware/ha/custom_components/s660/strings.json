@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "S660 head unit",
-        "description": "Imports drive statistics the car sends on s660/backfill, and runs the automations you pick for the car's three shortcuts (Configure). The MQTT integration must be set up first."
+        "description": "Imports drive statistics the car sends on s660/backfill, and runs the automation or script you pick for each of the car's three shortcuts (Configure). The MQTT integration must be set up first."
       }
     },
     "abort": {
@@ -14,7 +14,7 @@
     "step": {
       "init": {
         "title": "S660 shortcuts",
-        "description": "Pick the automation each shortcut in the car runs. The car only says which shortcut was held; what it runs is chosen here. The automation's actions run straight away (its own triggers and conditions are skipped), and the car shows Sent when it has started. Leave a shortcut empty to run nothing, or to answer it with an automation of your own.",
+        "description": "Pick the automation or script each shortcut in the car runs. The car only says which shortcut was held; what it runs is chosen here. An automation runs its actions straight away (its own triggers and conditions are skipped); a script just starts. The car shows Sent once it has started. Leave a shortcut empty to run nothing, or to answer it with an automation of your own.",
         "data": {
           "shortcut_1": "Shortcut 1",
           "shortcut_2": "Shortcut 2",
