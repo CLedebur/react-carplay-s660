@@ -625,7 +625,8 @@ const haLine = (ha: HaState, n: HaShortcut, notice: HaNotice | null): { text: st
   const g = ha.gate
   if (!g) return { text: '', tone: '' }
   if (!ha.connected) return { text: 'Not connected', tone: 'bad' }
-  if (g.unlocked) return { text: 'hold 3 s', tone: '' }
+  // Instant needs no hint: one push sends it. The empty line keeps its place, so the button doesn't change height.
+  if (g.unlocked) return { text: haHoldMs(ha.holdMs) === 0 ? '' : 'Hold', tone: '' }
   const why = !g.engine ? 'Engine off' : g.probing ? 'Looking for phone…' : 'Phone not found'
   return { text: g.pinAvailable ? `${why} · push for PIN` : why, tone: 'bad' }
 }
