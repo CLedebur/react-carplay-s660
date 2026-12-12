@@ -109,7 +109,7 @@ const WIFI_RULE_LABELS = {
   noVpn: ['Do not connect to VPN while on this network', 'so the unit never tunnels back into the network it is on'],
 }
 const VALUE_LABELS = { km: 'km/h and km', mi: 'mph and miles', normal: 'Normal', low: 'Low (two clicks make one step)', true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
-  admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow 2', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
+  admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow II', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
   mysticNight: 'Premium Mystic Night Pearl', beachBlue: 'Premium Beach Blue Pearl', velvetMaroon: 'Velvet Maroon Metallic',
   hidaIvory: 'Hida Maria Ivory Pearl', nightHawkBlack: 'Night Hawk Black Pearl', britishGreen: 'British Green Pearl',
   frenchBlue: 'French Blue Pearl', alabasterSilver: 'Alabaster Silver Metallic', activeGreen: 'Active Green Pearl', sonicGray: 'Sonic Gray Pearl' }

@@ -1,12 +1,12 @@
 import type { CSSProperties } from 'react'
 
 // The UI's highlight colour (Settings > Display), one of the S660's own paint colours, chart order.
-// Carnival Yellow 2 is the default. The highlight is always a solid block on a black screen, so each
+// Carnival Yellow II is the default. The highlight is always a solid block on a black screen, so each
 // colour also sets the text on it (black or white, whichever contrasts more) and an edge: colours too
 // dark to see against the black ground get a white edge, so the knob's position never disappears.
 export const ACCENTS = [
   { id: 'admiralGray', name: 'Admiral Gray Metallic', hex: '#4f4f4f' },
-  { id: 'carnivalYellow2', name: 'Carnival Yellow 2', hex: '#ffd400' },
+  { id: 'carnivalYellow2', name: 'Carnival Yellow II', hex: '#ffd400' },
   { id: 'flameRed', name: 'Flame Red', hex: '#e62e1f' },
   { id: 'starWhite', name: 'Premium Star White Pearl', hex: '#ffffff' },
   { id: 'mysticNight', name: 'Premium Mystic Night Pearl', hex: '#3f2460' },
