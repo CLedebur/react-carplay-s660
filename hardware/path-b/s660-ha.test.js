@@ -73,7 +73,7 @@ test('connect: service-token headers, a will, and no queueing of QoS 0', () => {
   m.broker().emit('connect')
   assert.ok(m.calls.published.some(p => p.topic === 's660/status' && p.payload === 'online' && p.retain))
   assert.ok(m.calls.published.some(p => p.topic === 's660/state'))
-  assert.deepStrictEqual(m.calls.subscribed, ['s660/cmd/ack/+', 's660/backfill/ack'])
+  assert.deepStrictEqual(m.calls.subscribed, ['s660/cmd/ack/+', 's660/backfill/ack', 's660/shortcuts'])
   h.stop()
 })
 
@@ -101,6 +101,32 @@ test('route: Cloudflare is optional; direct (WireGuard or home) sends no Cloudfl
   assert.strictEqual(h.status().route, 'direct')
   assert.strictEqual(h.status().cfExpires, null) // no token, no expiry warning
   h.stop()
+})
+
+test('shortcuts: the page shows what Home Assistant says each shortcut runs', () => {
+  const file = tmpFile()
+  configured(file)
+  const m = fakeMqtt()
+  const h = ha.createHomeAssistant({ connect: m.connect, configFile: file })
+  h.reload()
+  m.broker().emit('connect')
+  assert.strictEqual(h.status().runs, null, 'unknown until HA says')
+  const said = { 1: { entity_id: 'automation.garage_door', name: 'Garage door' }, 2: null, 3: null }
+  m.broker().emit('message', 's660/shortcuts', Buffer.from(JSON.stringify(said)))
+  assert.deepStrictEqual(h.status().runs, [{ entityId: 'automation.garage_door', name: 'Garage door' }, null, null])
+  m.broker().emit('message', 's660/shortcuts', Buffer.from('not json'))
+  assert.strictEqual(h.status().runs, null)
+  h.stop()
+})
+
+test('shortcuts: odd messages are trimmed or read as nothing picked', () => {
+  assert.strictEqual(ha.parseShortcuts('[]').length, 3)
+  assert.deepStrictEqual(ha.parseShortcuts('{"1":{"name":"no id"},"2":"x","3":{"entity_id":"automation.a"}}'), [
+    null,
+    null,
+    { entityId: 'automation.a', name: 'automation.a' },
+  ])
+  assert.strictEqual(ha.parseShortcuts(JSON.stringify({ 1: { entity_id: 'a', name: 'n'.repeat(500) } }))[0].name.length, 100)
 })
 
 test('not configured: no connection at all', () => {

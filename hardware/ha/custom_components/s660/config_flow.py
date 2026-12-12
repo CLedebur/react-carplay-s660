@@ -1,12 +1,16 @@
-"""Config flow: one entry, no options."""
+"""Config flow: one entry. Options: which automation each of the three shortcuts runs."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+import voluptuous as vol
 
-from .const import DOMAIN
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+
+from .const import DOMAIN, SHORTCUTS, option_key
 
 
 class S660ConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -23,3 +27,35 @@ class S660ConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return self.async_create_entry(title="S660", data={})
         return self.async_show_form(step_id="user")
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """The Configure button: pick the shortcuts' automations."""
+        return S660OptionsFlow()
+
+
+class S660OptionsFlow(OptionsFlow):
+    """Pick an automation for each shortcut (or none)."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """One form with three automation pickers."""
+        if user_input is not None:
+            # A cleared picker is simply missing: that shortcut runs nothing from here.
+            return self.async_create_entry(
+                data={k: v for k, v in user_input.items() if v}
+            )
+        pick = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="automation")
+        )
+        schema = vol.Schema(
+            {vol.Optional(option_key(n)): pick for n in range(1, SHORTCUTS + 1)}
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, self.config_entry.options
+            ),
+        )

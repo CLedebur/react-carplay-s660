@@ -27,7 +27,7 @@ car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto app :1
                                                                       |
                                                     Home Assistant MQTT integration
                                                                       |
-                                       s660 integration (backfill)   automations (shortcuts)
+                              s660 integration (backfill, and runs the automation picked per shortcut)
 ```
 
 | Topic | Direction | Use |
@@ -35,7 +35,8 @@ car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto app :1
 | `s660/backfill` | car → HA | Hourly statistics rebuilt from drive recordings |
 | `s660/backfill/ack` | HA → car | `{"batch":"<uuid>","ok":true}` or `{"batch":...,"ok":false,"error":"..."}` |
 | `s660/cmd/1` … `s660/cmd/3` | car → HA | Shortcut pressed: `{"id":"<id>","ts":<ms since 1970>}` |
-| `s660/cmd/ack/<id>` | HA → car | `{"ok":true}` when the automation ran |
+| `s660/cmd/ack/<id>` | HA → car | `{"ok":true}` when the picked automation started, or `{"ok":false,"error":"..."}` |
+| `s660/shortcuts` | HA → car | Retained: which automation each shortcut runs, `{"1":{"entity_id","name"} or null, ...}`, for the car's web page |
 | `homeassistant/+/s660/#` | car → HA | MQTT discovery (the shortcut device triggers) |
 
 ## Setup checklist
@@ -91,6 +92,7 @@ reserved user names.
    topic write homeassistant/+/s660/#
    topic read s660/cmd/ack/#
    topic read s660/backfill/ack
+topic read s660/shortcuts
    ```
 
    The `addons` and `homeassistant` lines are required. Home Assistant expects full
@@ -106,24 +108,32 @@ The `/share` folder is reachable over the Samba share, or with the SSH app at `/
 
 Skip this step if the car reaches Home Assistant over WireGuard instead: see "3b" below.
 
-1. In **Cloudflare Zero Trust > Networks > Tunnels**, open your tunnel.
-2. Add a public hostname:
-   - Hostname: `mqtt.ledebur.pt`
-   - Service type: `HTTP`
-   - URL: `core-mosquitto:1884` if cloudflared runs as a Home Assistant app.
-     Otherwise use `<Home Assistant IP>:1884`.
+1. In the Cloudflare dashboard, go to **Protect & connect > Networking > Tunnels** and
+   select your Home Assistant tunnel.
+2. Under **Routes**, select **Add route**, then **Published application**:
+   - Subdomain: `mqtt` (with your domain, for example `mqtt.ledebur.pt`)
+   - Service URL: `http://core-mosquitto:1884` if cloudflared runs as a Home Assistant app.
+     Otherwise use `http://<Home Assistant IP>:1884`.
+
+   Select **Add route**.
 
    Port 1884 is the app's WebSocket listener. Cloudflare passes WebSockets through
    on its own. TLS ends at Cloudflare, so the car uses `wss://mqtt.ledebur.pt`.
-3. In **Access > Service credentials > Service Tokens**, create a token named `s660-car`.
-   Copy the Client ID and Client Secret now. The secret is shown only once.
-4. In **Access > Applications**, add a **Self-hosted** application for `mqtt.ledebur.pt`.
-5. Give it one policy:
-   - Action: **Service Auth**
-   - Include: **Service Token** = `s660-car`
+3. Go to **Zero Trust > Service Credentials** and select **Create Service Token**
+   (upper right). Name it `s660-car`. Copy the Client ID and Client Secret now: the
+   secret is shown only once.
+4. Go to **Zero Trust > Access controls > Applications** and select **Create new application**:
+   1. Select **Continue with Self-hosted and private**.
+   2. Subdomain `mqtt`, and pick the domain. It must match the route from step 2.
+   3. Under **Access policies**, select **Create new policy**:
+      - On the left, **Selector is** > **Service Token**, and below it pick `s660-car`.
+      - Policy name: `S660 MQTT Connection`
+      - Action: **Service Auth**
 
-   Add no other policy. An "Allow" policy for e-mail logins would put a login page in
-   front of the car.
+      Select **Save policy**.
+   4. Select **Create** at the very bottom right.
+5. Give the application no other policy. An "Allow" policy for e-mail logins would put a
+   login page in front of the car.
 6. The car sends the token on every connection as the headers
    `CF-Access-Client-Id` and `CF-Access-Client-Secret`.
 7. Note the token's expiry date. Renew it before then, or the car loses MQTT.
@@ -149,11 +159,16 @@ network. If the broker has a TLS certificate, `mqtts://<address>:8883` is encryp
 1. Make sure the **MQTT** integration is already set up in Home Assistant.
 2. Copy the folder `custom_components/s660` from this repo to
    `/config/custom_components/s660` on Home Assistant. Use the Samba share or the SSH app.
-3. Restart Home Assistant.
+3. Restart Home Assistant: **Settings > Tools > Restart**, then **Restart Home Assistant** in the pop-up.
 4. Open **Settings > Devices & services > Add integration** and add **S660 head unit**.
    There is nothing to fill in.
+5. Select **Configure** on it and pick the automation each shortcut runs (see
+   [Shortcuts](#shortcuts)).
 
 ## What the integration does
+
+It does two jobs: it imports the backfill, and it runs the automations picked for the
+shortcuts ([Shortcuts](#shortcuts)).
 
 It subscribes to `s660/backfill`. For each batch it:
 
@@ -192,30 +207,64 @@ blog post "Recorder statistics API changes", 2025-10-16). Current versions also 
 To see the data: **Developer tools > Statistics**, or a **Statistics graph** card.
 For `state` statistics, choose the "state" stat type in the card.
 
-## Shortcut automations
+## Shortcuts
 
-The car shows three shortcuts. A press publishes `{"id":"<id>","ts":<ms>}` on
-`s660/cmd/1`, `s660/cmd/2` or `s660/cmd/3`. The car also publishes MQTT discovery for
-three device triggers, "S660 shortcut 1 pressed" to "S660 shortcut 3 pressed", on the
-device **S660**.
+The car shows three shortcuts. A press publishes `{"id":"<id>","ts":<ms>,"n":<n>}` on
+`s660/cmd/1`, `s660/cmd/2` or `s660/cmd/3`. The car never says *what* to run: the
+mapping lives in Home Assistant, so a stolen car login can only say "button 2 was held".
+
+### Pick an automation per shortcut (the usual way)
+
+**Settings > Devices & services > S660 head unit > Configure.** Pick one automation per
+shortcut (any existing automation, whatever its name), or leave it empty. For each press of
+a shortcut that has an automation picked, the integration:
+
+1. Checks the press (`commands.py`): a valid id, and a `ts` within 30 s of now (`abs`, so a
+   wrong car clock fails too). A message that waited in a queue never opens the garage later.
+2. Answers `{"ok":false,"error":...}` if the press is too old, the automation is missing, or
+   it is turned off. The car shows *Home Assistant said no*.
+3. Calls `automation.trigger` on it, the same as **Run actions** in the editor: its actions
+   run, its own triggers and conditions are skipped.
+4. Answers `{"ok":true}` once it has started. The car shows *Sent*. A failing action later on
+   shows in the automation's traces, not in the car.
+
+It also publishes the mapping, retained, on `s660/shortcuts` (at start, and again whenever
+Configure is saved). The car's Home Assistant web page shows it under each shortcut's name.
+A renamed automation shows its new name after the next Configure or restart.
+
+The names in the car are set on the car's web page; the automation's own name doesn't
+matter.
+
+### Or write your own automation per shortcut (advanced)
+
+For your own conditions, leave that shortcut empty in Configure (otherwise both run) and
+write an automation on its device trigger. The car publishes MQTT discovery for three
+device triggers on the device **S660**. Home Assistant names them by type and subtype
+(`button_long_press`, `button_1` to `button_3`):
+
+| In the car | Trigger in Home Assistant's editor |
+|---|---|
+| Shortcut 1 | "First button" continuously pressed |
+| Shortcut 2 | "Second button" continuously pressed |
+| Shortcut 3 | "Third button" continuously pressed |
 
 Each automation must:
 
 1. Trigger on the device trigger.
-2. Ignore presses more than 30 s old. A message that waited in a queue must not open
-   the garage an hour later.
+2. Ignore presses more than 30 s old.
 3. Do the action.
 4. Publish `{"ok":true}` to `s660/cmd/ack/<id>`. The car shows that the shortcut worked.
    If the action fails, the automation stops before the ack, and the car shows a failure.
 
-Make the trigger in the editor: **Add trigger > Device > S660 > S660 shortcut 1 pressed**.
+Make the trigger in the editor: **Add trigger**, search `device`, pick **Device**, set Device
+to **S660**, then pick the Trigger from the table above (checked on Home Assistant 2026.12).
 The editor fills in `device_id`, `type`, `subtype` and `discovery_id`. The values below
 are placeholders; switch the editor to YAML to see the real ones.
 
 The time check uses `abs`, so a time far in the future fails too. If the car's clock is
 wrong, presses are ignored.
 
-### Shortcut 1: open the garage
+#### Example: open the garage
 
 ```yaml
 alias: S660 shortcut 1 - open garage
@@ -244,7 +293,7 @@ actions:
       payload: '{"ok":true}'
 ```
 
-### Shortcut 2: porch light on
+#### Example: porch light on
 
 ```yaml
 alias: S660 shortcut 2 - porch light
@@ -273,7 +322,7 @@ actions:
       payload: '{"ok":true}'
 ```
 
-### Shortcut 3: run a script
+#### Example: run a script
 
 ```yaml
 alias: S660 shortcut 3 - arriving home
@@ -305,8 +354,8 @@ actions:
 Do steps 1 and 2 at once. Each one alone is not enough: a revoked token stops new
 connections, but a connection that is already open can stay up until the broker restarts.
 
-1. **Revoke the Cloudflare service token** (if you use Cloudflare). Zero Trust > Access > Service credentials >
-   Service Tokens > `s660-car` > Revoke (or Delete).
+1. **Revoke the Cloudflare service token** (if you use Cloudflare). Zero Trust > Service Credentials >
+   `s660-car` > Revoke (or Delete).
 2. **Change the Mosquitto password.** Apps > Mosquitto broker > Configuration: give
    `s660` a new password. Save, then restart the app. The restart drops every open
    connection.
@@ -330,7 +379,7 @@ From `hardware/ha`:
 python3 -m pytest tests
 ```
 
-The tests load `validate.py` on its own, without Home Assistant.
+The tests load `validate.py` and `commands.py` on their own, without Home Assistant.
 
 ### By hand, on the LAN
 
@@ -349,6 +398,9 @@ The first window prints `{"batch":"test-1","ok":true}`. Then check
 
 ## Not yet verified
 
+- The shortcut pickers (options flow) and `automation.trigger` path were written against
+  Home Assistant's dev branch source (2026-12) and checked by unit tests of `commands.py`.
+  They have not run on a live Home Assistant yet.
 - The integration has only been checked by the unit tests and by reading Home Assistant's
   recorder source (dev branch, 2027.1). It has not run on a live Home Assistant yet.
 - The device trigger `type`/`subtype` values in the examples match the car's discovery

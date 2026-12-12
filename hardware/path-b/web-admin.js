@@ -208,6 +208,8 @@ code{font:15px ui-monospace,monospace;background:rgba(127,127,127,.18);padding:1
 .guide .cmd{border-color:var(--accent)}.guide .cmd .bh{background:var(--accent);color:var(--bg)}.guide .file .bh{background:rgba(127,127,127,.2)}
 .guide .cp{padding:3px 12px;font-size:14px;border-radius:999px}
 .guide .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.guide .opt{border:2px solid var(--line);border-radius:8px;padding:4px 12px}.guide .opt h4{margin:8px 0 2px;font-size:18px}
+.sc{border-left:3px solid var(--line);padding:0 0 2px 12px;margin:12px 0}.sc .runs{margin:6px 0 0}
+.guide table.map{border-collapse:collapse;margin:8px 0}.guide .map th,.guide .map td{border:1px solid var(--line);padding:5px 12px;text-align:left}.guide .map th{color:var(--dim);font-size:15px}
 .guide details.more{margin:10px 0}.guide details.more>summary{padding:6px 10px;font-weight:400}
 pre{background:#111;color:#ddd;padding:10px;overflow:auto;font-size:13px;line-height:1.35;border:1px solid var(--line)}
 form.inline{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -794,7 +796,8 @@ user s660
 topic write s660/#
 topic write homeassistant/+/s660/#
 topic read s660/cmd/ack/#
-topic read s660/backfill/ack`
+topic read s660/backfill/ack
+topic read s660/shortcuts`
   const HA_ACL_CMD = `mkdir -p /share/mosquitto
 cat > /share/mosquitto/acl.conf <<'END'
 acl_file /share/mosquitto/accesscontrollist
@@ -849,7 +852,7 @@ actions:
 <p class="lead">This connects the car to your Home Assistant. Set aside about half an hour. Work from top to bottom: each step builds on the one before.</p>
 <div class="plan"><b>The plan</b><ol>
 <li>Give the car its own MQTT login</li><li>Lock that login down to the car's own topics</li><li>Pick how the car reaches home (Cloudflare or WireGuard)</li>
-<li>Install the small S660 integration (for drive history)</li><li>Fill in this page</li><li>Check that it's talking</li><li>Make your three shortcuts</li><li>Try it in the car</li></ol></div>
+<li>Install the small S660 integration</li><li>Fill in this page</li><li>Check that it's talking</li><li>Choose what each shortcut runs</li><li>Try it in the car</li></ol></div>
 ${note('tip', `<b>Before you start</b>, make sure Home Assistant has:<ul>
 <li>the <b>Mosquitto broker</b> app, installed and running. Find it in ${crumb('Settings', 'Apps', 'Install app')}. (Older versions call apps "add-ons".)</li>
 <li>the <b>MQTT</b> integration. Once Mosquitto runs, Home Assistant offers it at the top of ${crumb('Settings', 'Devices &amp; services')}: select it and submit.</li>
@@ -883,10 +886,23 @@ ${fileBlock('/share/mosquitto/accesscontrollist', HA_ACL)}
 ${step(3, 'Pick how the car reaches home', `
 ${why('On the road the car is on the phone\'s tethering or some other Wi-Fi, not your home network. It needs a way back to the broker. Pick <b>one</b> option.')}
 <div class="opts"><div class="opt"><h4>Option A · Cloudflare Tunnel</h4><p class="dim">Works on any connection, no VPN. Best if you already use Cloudflare.</p><ol>
-<li>In the <b>Cloudflare Zero Trust</b> dashboard, open your tunnel (under <b>Networks</b>). Add a public hostname (newer dashboards call it a <i>published application route</i>), for example <code>mqtt.example.org</code>:
-<ul><li>Service type: <b>HTTP</b></li><li>URL: <code>core-mosquitto:1884</code> if the <b>Cloudflared</b> app runs in Home Assistant, otherwise <code>(Home Assistant's address):1884</code>. 1884 is the broker's WebSocket port.</li></ul></li>
-<li>Under <b>Access › Service credentials › Service Tokens</b>, create a token called <code>s660-car</code>. <b>Copy the Client ID and Client Secret right away</b>: Cloudflare only shows the secret once. Note the expiry date too.</li>
-<li>Under <b>Access › Applications</b>, add a <b>Self-hosted</b> application for that hostname, with exactly one policy: Action <b>Service Auth</b>, Include <b>Service Token</b> = <code>s660-car</code>. Add no other policy: a login page would block the car.</li>
+<li>In the Cloudflare dashboard, go to <span class="crumb"><b>Protect &amp; connect</b><i>›</i><b>Networking</b><i>›</i><b>Tunnels</b></span> and select your Home Assistant tunnel.</li>
+<li>Under <b>Routes</b>, select <b>Add route</b>, then <b>Published application</b>, and fill in:
+<ul><li><b>Subdomain</b>: <code>mqtt</code>. With your domain this makes, for example, <code>mqtt.example.org</code>.</li>
+<li><b>Service URL</b>: <code>http://core-mosquitto:1884</code> if the <b>Cloudflared</b> app runs in Home Assistant, otherwise <code>http://(Home Assistant's address):1884</code>. 1884 is the broker's WebSocket port.</li></ul>
+Select <b>Add route</b>.</li>
+<li>Make the car's key: go to <span class="crumb"><b>Zero Trust</b><i>›</i><b>Service Credentials</b></span> and select <b>Create Service Token</b> (upper right). Call it <code>s660-car</code>. <b>Copy the Client ID and Client Secret right away</b>: Cloudflare only shows the secret once. Note the expiry date too.</li>
+<li>Let only that key in: go to <span class="crumb"><b>Zero Trust</b><i>›</i><b>Access controls</b><i>›</i><b>Applications</b></span> and select <b>Create new application</b>.
+<ol type="a"><li>Select <b>Continue with Self-hosted and private</b>.</li>
+<li>Enter <code>mqtt</code> as the subdomain and pick your domain. It must match the route you made above.</li>
+<li>Under <b>Access policies</b>, select <b>Create new policy</b>:
+<ul><li>On the left, select <b>Selector is</b> and choose <b>Service Token</b>.</li>
+<li>Below that, pick the <code>s660-car</code> token.</li>
+<li>Policy name: <code>S660 MQTT Connection</code>.</li>
+<li>Action: <b>Service Auth</b>.</li></ul>
+Select <b>Save policy</b>.</li>
+<li>Select <b>Create</b> at the very bottom right.</li></ol>
+${note('warn', 'Give the application <b>only this one policy</b>. An extra "Allow" policy (an e-mail login, for example) puts a login page in front of the broker, and the car can\'t get past a login page.')}</li>
 <li>In step 5, choose <b>Through Cloudflare Tunnel</b> and use <code>wss://mqtt.example.org</code>.</li></ol></div>
 <div class="opt"><h4>Option B · WireGuard</h4><p class="dim">No Cloudflare. The car goes through your own VPN.</p><ol>
 <li>On this unit's <a href="/vpn">VPN</a> page, add your WireGuard profile and choose it. Its <code>AllowedIPs</code> must include Home Assistant's address, for example <code>192.168.1.0/24</code>.</li>
@@ -895,12 +911,12 @@ ${why('On the road the car is on the phone\'s tethering or some other Wi-Fi, not
 <li>In step 5, choose <b>Directly</b> and use <code>mqtt://(Home Assistant's address):1883</code>, for example <code>mqtt://192.168.1.10:1883</code>.</li></ol>
 ${note('tip', '<code>mqtt://</code> isn\'t encrypted on its own. That\'s fine inside WireGuard or on your home network. Don\'t point a plain <code>mqtt://</code> address across the open internet.')}</div></div>`)}
 
-${step(4, 'Install the S660 integration (drive history)', `
-${why('When the car has no signal, it saves what it measured. This small integration lets Home Assistant fill those gaps in its history once the car is back online. The live data and the shortcuts work without it, but the gaps stay.')}
+${step(4, 'Install the S660 integration', `
+${why('This small integration does two jobs. It runs the automations you pick for the shortcuts (step 7). And when the car has no signal it saves what it measured, so this fills those gaps in Home Assistant\'s history once the car is back online.')}
 <ol><li>In the same terminal as step 2, paste this and press <b>Enter</b>. It downloads the integration from <a href="${HA_REPO}">the project on GitHub</a> and puts it in Home Assistant's <code>custom_components</code> folder.
 ${paste(HA_INSTALL_CMD)}</li>
 <li>It should finish with a list of files, including <code>__init__.py</code> and <code>manifest.json</code>.</li>
-<li>Restart Home Assistant: ${crumb('Settings', 'Tools')} › <b>YAML</b> tab › <b>Restart</b>. Give it a minute.</li>
+<li>Restart Home Assistant: ${crumb('Settings', 'Tools')} › <b>Restart</b>. In the pop-up, select <b>Restart Home Assistant</b>. Give it a minute.</li>
 <li>Add it: ${crumb('Settings', 'Devices &amp; services')} › <b>Add integration</b> › search <b>S660 head unit</b> › add it. There's nothing to fill in.</li></ol>
 <details class="more"><summary>Rather copy it by hand?</summary><p>Copy the folder <code>hardware/ha/custom_components/s660</code> from <a href="${HA_REPO}">the project</a> into <code>config/custom_components/</code> on Home Assistant (Samba share or File editor). Then restart and add it as above.</p></details>`)}
 
@@ -910,7 +926,7 @@ ${why("Now the car gets the details from steps 1 and 3. Everything is saved on t
 <li>Tick <b>Connect to Home Assistant</b>.</li>
 <li>Choose your option from step 3. Fill in the <b>Address</b>, the user name <code>s660</code>, and the password from step 1.</li>
 <li>Cloudflare only: the <b>Client ID</b>, <b>Client secret</b> and <b>Expires on</b> date. This page warns you a month before the token runs out.</li>
-<li>Give the three shortcuts short names, like <i>Garage</i>. These are the names you'll see in the car.</li>
+<li>Give the three shortcuts short names, like <i>Garage</i>. These are the names you'll see in the car. (What each one runs comes in step 7.)</li>
 <li>Select <b>Save and connect</b>. Wait a few seconds and reload this page.</li></ol>`)}
 
 ${step(6, "Check that it's talking", `
@@ -919,14 +935,28 @@ ${why('Better to find a typo now than in the car.')}
 <li>In Home Assistant, ${crumb('Settings', 'Devices &amp; services', 'MQTT')}: a device called <b>S660</b> appears, with coolant, outside temperature, fuel, odometer and engine running. Values show up when the ignition is on.</li>
 <li>After your next drive, ${crumb('Settings', 'Tools', 'Statistics')} lists <code>s660:</code> statistics, and this page says <i>Drive history: all sent</i>.</li></ol>`)}
 
-${step(7, 'Make your three shortcuts', `
-${why("Each shortcut in the car just says <i>shortcut 1 was held</i>. What it does is up to you: one automation per shortcut.")}
+${step(7, 'Choose what each shortcut runs', `
+${why("Each shortcut in the car only tells Home Assistant <i>shortcut 1 was held</i>. You pick which of your automations that runs, right in Home Assistant. Reuse the ones you already have, whatever they're called.")}
+<ol><li>Make sure the S660 integration from step 4 is installed (version 0.2 or later).</li>
+<li>Go to ${crumb('Settings', 'Devices &amp; services', 'S660 head unit')} and select <b>Configure</b>.</li>
+<li>For each shortcut, pick an automation from the list (type to search by its name). Leave one empty if you don't need it yet.</li>
+<li>Select <b>Submit</b>.</li>
+<li>Reload this page. Under the form, each shortcut now shows <i>Runs in Home Assistant: (your automation)</i>.</li></ol>
+${note('tip', `<b>How it runs:</b> just like the <b>Run actions</b> button in Home Assistant. The automation's actions start straight away, and its own triggers and conditions are skipped. The 30-second check and the reply to the car are built in. If the automation is turned off, the car shows <i>Home Assistant said no</i>.`)}
+<details class="more"><summary>Advanced: write a separate automation per shortcut instead</summary>
+<p>Only if you want the extra control (your own conditions, say). For a shortcut you do this way, <b>leave its picker empty</b> in Configure, or both will run.</p>
 <ol><li>${crumb('Settings', 'Automations &amp; scenes')} › <b>Create automation</b> › <b>Create new automation</b>.</li>
-<li><b>Add trigger</b> › <b>Device</b> › <b>S660</b> › <b>S660 shortcut 1 pressed</b> (or 2, or 3).</li>
+<li>Select <b>Add trigger</b>, type <code>device</code> in the search box, and pick <b>Device</b> (under Triggers).</li>
+<li>On the right, set <b>Device</b> to <b>S660</b>. Then open <b>Trigger</b> and pick the one for your shortcut. Home Assistant uses its own names for them:
+<table class="map"><tr><th>In the car</th><th>Pick this trigger</th></tr>
+<tr><td>Shortcut 1</td><td><b>"First button" continuously pressed</b></td></tr>
+<tr><td>Shortcut 2</td><td><b>"Second button" continuously pressed</b></td></tr>
+<tr><td>Shortcut 3</td><td><b>"Third button" continuously pressed</b></td></tr></table>
+<span class="dim">("Continuously pressed" is Home Assistant's way of saying the knob was held for 3 seconds.)</span></li>
 <li>Open the <b>⋮</b> menu (top right) › <b>Edit in YAML</b>. Keep the <code>triggers:</code> part the editor wrote, and copy the rest from this example. Change the first action to whatever you want the shortcut to do.
 ${block('file', 'Example automation (YAML)', HA_AUTOMATION)}</li>
-<li>Save. Then do the same for shortcuts 2 and 3.</li></ol>
-${note('tip', `<b>Two parts must stay</b> in every shortcut automation:<ul><li><b>The 30-second check.</b> A press that arrives late (stuck in a dead zone, say) is ignored, so the garage never opens an hour after you drove off.</li><li><b>The reply to the car</b> (the last action). It's how the car knows it worked. Without it the car shows <i>HA didn't confirm</i>, even when the action ran.</li></ul>`)}`)}
+<li>Save. Then do the same for any other shortcut you want to handle this way.</li></ol>
+${note('tip', `<b>Two parts must stay</b> in every shortcut automation:<ul><li><b>The 30-second check.</b> A press that arrives late (stuck in a dead zone, say) is ignored, so the garage never opens an hour after you drove off.</li><li><b>The reply to the car</b> (the last action). It's how the car knows it worked. Without it the car shows <i>HA didn't confirm</i>, even when the action ran.</li></ul>`)}</details>`)}
 
 ${step(8, 'Try it in the car', `
 <ol><li>Start the engine. Have your phone with you, with <b>Personal Hotspot</b> on: the car checks for it over Bluetooth.</li>
@@ -995,8 +1025,17 @@ ${input('cfId', 'Client ID <span class="dim">(ends in .access)</span>', c.cfId)}
 ${input('cfSecret', 'Client secret', c.cfSecret ? KEPT : '', 'type="password"')}
 ${input('cfExpires', 'Expires on', c.cfExpires || '', 'type="date"')}</div>
 <h2>Shortcuts</h2>
-<p class="dim">The names shown in the switcher (hold Mode). What each one does is an automation in Home Assistant.</p>
-${[0, 1, 2].map(i => input(`label${i + 1}`, `Shortcut ${i + 1}`, c.labels[i], 'maxlength="24"')).join('')}
+<p>Each shortcut has two parts: the <b>name on the button in the car</b> (set here), and the <b>automation it runs</b> (picked in Home Assistant, so the car itself can never choose what runs).</p>
+<p class="dim">To pick the automations: ${crumb('Settings', 'Devices &amp; services', 'S660 head unit')} › <b>Configure</b> (see step 7 of the guide).</p>
+${[0, 1, 2].map(i => {
+  const r = st.runs ? st.runs[i] : undefined
+  const runs = r === undefined
+    ? '<span class="dim">Home Assistant hasn\'t said yet. It does once the S660 integration (step 4) is installed and the car is connected.</span>'
+    : r === null
+      ? '<span class="dim">Nothing picked in Home Assistant</span>'
+      : `<b>${esc(r.name)}</b> <span class="dim">(${esc(r.entityId)})</span>`
+  return `<div class="sc">${input(`label${i + 1}`, `Shortcut ${i + 1}: name in the car`, c.labels[i], `maxlength="24" placeholder="${['Garage', 'Porch light', 'Arriving home'][i]}"`)}<p class="runs">Runs in Home Assistant: ${runs}</p></div>`
+}).join('')}
 <p><button>Save and connect</button> <span class="dim">The password and secret are sent to the unit: save them over your home Wi-Fi, not a public network.</span></p></form>
 <script>function haCopy(b){var t=b.closest('.blk').querySelector('pre').textContent,a=document.createElement('textarea'),ok=false;a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{ok=document.execCommand('copy')}catch(e){}a.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t);b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},2000)}
 function haRoute(){var cf=document.querySelector('input[name=route][value=cloudflare]').checked;document.getElementById('cfbox').hidden=!cf;var u=document.getElementById('url');u.placeholder=cf?'wss://mqtt.example.org':'mqtt://192.168.1.10:1883';document.getElementById('urlhint').textContent=cf?'(wss://, your Cloudflare hostname)':'(mqtt://, mqtts://, ws:// or wss://, Home Assistant’s address)'}haRoute()</script>

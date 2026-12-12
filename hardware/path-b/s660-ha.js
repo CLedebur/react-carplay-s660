@@ -13,6 +13,8 @@
 //   homeassistant/...      MQTT discovery: the "S660" device, its sensors and three device triggers
 //   s660/backfill          hourly statistics rebuilt from the drive recordings (QoS 1), for the hardware/ha integration
 //   s660/backfill/ack      its answer: {"batch","ok"}; only then are those hours marked as sent
+//   s660/shortcuts         from the HA integration (retained): which automation each shortcut runs, for the web page.
+//                          The mapping lives in Home Assistant, never here: the car only says "shortcut n was held".
 //
 // Two ways to reach the broker (`route`):
 //   cloudflare  MQTT over secure WebSockets (wss://) through Cloudflare Tunnel, so it works on any uplink with no VPN.
@@ -48,6 +50,7 @@ const TOPIC = {
   ackPrefix: 's660/cmd/ack/',
   backfill: 's660/backfill',
   backfillAck: 's660/backfill/ack',
+  shortcuts: 's660/shortcuts',
 }
 
 // ---- configuration: /persist/ui/ha.json, mode 600 (it holds the MQTT password and the service token's secret)
@@ -253,6 +256,7 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
   let lastStateAt = -Infinity
   let poll = null
   const pending = new Map() // command id -> resolve
+  let runs = null // what HA says each shortcut runs: [{ entityId, name } | null, x3], or null until HA has said
   let inFlight = null // { batch, hours: [{hour, fp}], at }: the backfill message waiting for its answer
   let backfillTimer = null
   const backfillInfo = { pendingHours: 0, lastError: null, lastSentAt: null }
@@ -360,12 +364,17 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
       for (const m of discoveryMessages()) c.publish(m.topic, JSON.stringify(m.payload), { qos: 1, retain: true })
       c.subscribe(TOPIC.ack, { qos: 0 })
       c.subscribe(TOPIC.backfillAck, { qos: 1 })
+      c.subscribe(TOPIC.shortcuts, { qos: 1 })
       inFlight = null
       publishState(true)
       backfill()
     })
     c.on('message', (topic, payload) => {
       if (topic === TOPIC.backfillAck) return onBackfillAck(payload)
+      if (topic === TOPIC.shortcuts) {
+        runs = parseShortcuts(payload)
+        return
+      }
       if (!topic.startsWith(TOPIC.ackPrefix)) return
       const resolve = pending.get(topic.slice(TOPIC.ackPrefix.length))
       if (!resolve) return
@@ -440,6 +449,7 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
       connectedSince,
       lastError,
       labels: cfg.labels,
+      runs,
       route: cfg.route,
       encrypted: isEncrypted(cfg.url),
       cfExpires: cfg.route === 'cloudflare' ? cfg.cfExpires : null,
@@ -448,6 +458,22 @@ const createHomeAssistant = ({ vehicle = null, drives = null, connect = null, cl
   }
 
   return { start, stop, reload, status, sendCommand, publishState, backfill, keepDrive }
+}
+
+// The integration's retained s660/shortcuts: {"1": {"entity_id","name"} | null, ...}. Anything odd reads as unknown.
+const parseShortcuts = payload => {
+  let d
+  try {
+    d = JSON.parse(String(payload))
+  } catch {
+    return null
+  }
+  if (!d || typeof d !== 'object') return null
+  return Array.from({ length: SHORTCUTS }, (_, i) => {
+    const v = d[String(i + 1)]
+    if (!v || typeof v !== 'object' || typeof v.entity_id !== 'string') return null
+    return { entityId: v.entity_id.slice(0, 255), name: String(v.name || v.entity_id).slice(0, 100) }
+  })
 }
 
 // ---- the unlock gate: may the shortcuts be used right now? Decided here, on the server, never in the page.
@@ -635,6 +661,7 @@ module.exports = {
   publicConfig,
   isConfigured,
   isEncrypted,
+  parseShortcuts,
   ROUTES,
   discoveryMessages,
   stateFrom,
