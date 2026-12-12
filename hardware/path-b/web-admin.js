@@ -67,7 +67,7 @@ const LABELS = {
   wifiBand: 'Dongle Wi-Fi band',
   nightMode: 'CarPlay day/night mode',
   carplayShape: 'CarPlay picture',
-  carplayWidth: 'CarPlay width (needs Restart CarPlay)',
+  carplayWidth: 'CarPlay width (CarPlay restart required)',
   driveLog: 'Drive recording',
   gearPopup: 'Gear pop-up',
   vsaPopup: 'AHA / VSA pop-up',
