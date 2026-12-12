@@ -26,6 +26,7 @@ import { useNetwork } from './useNetwork'
 import { useSettings } from './useSettings'
 import { useWebAdmin } from './useWebAdmin'
 import { useNetRules } from './useNetRules'
+import { filterKnob, initialKnobFilter } from './knobFilter'
 import { useSystemStats } from './useSystemStats'
 import { useVehicle, VEHICLE_POLL_MS, VEHICLE_STATUS_POLL_MS } from './useVehicle'
 import { InitEvent, RenderErrorEvent } from './worker/render/RenderEvents'
@@ -408,8 +409,13 @@ function App() {
     carplayWorker.postMessage({ type: 'key', payload: { command } })
   }, [carplayWorker, isPlugged, settings.nightMode])
   const onHeadUnitControl = headUnit.onControl
+  // Stray knob clicks are dropped before anything sees them, the menus and CarPlay alike (knobFilter.ts).
+  const knobFilter = useRef(initialKnobFilter)
   const onControl: ControlHandler = useCallback(
     event => {
+      const f = filterKnob(knobFilter.current, event, performance.now(), settingsRef.current.knobSensitivity)
+      knobFilter.current = f.state
+      if (!f.pass) return
       const forCarplay = onHeadUnitControl(event)
       if (!forCarplay || !isPlugged) return
       for (const command of carplayCommandsFor(forCarplay)) {

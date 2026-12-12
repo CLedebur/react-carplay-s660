@@ -341,6 +341,7 @@ const SETTINGS = {
   driveLog: { default: 'off', allowed: ['off', 'listen', 'engine'] },
   gearPopup: { default: 2, allowed: [0, 1, 2, 3, 4, 5] }, // seconds; 0 = off
   vsaPopup: { default: 2, allowed: [0, 1, 2, 3, 4, 5] }, // seconds; 0 = off
+  knobSensitivity: { default: 'normal', allowed: ['normal', 'low'] }, // low = two knob clicks a step (knobFilter.ts)
   // The highlight colour: carplay-web-app/src/accent.ts ACCENTS, same order.
   accent: {
     default: 'carnivalYellow2',

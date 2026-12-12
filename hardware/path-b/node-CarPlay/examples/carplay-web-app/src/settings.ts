@@ -1,4 +1,5 @@
 import { ACCENT_IDS, AccentId, DEFAULT_ACCENT } from './accent'
+import { KnobSensitivity } from './knobFilter'
 
 // The user's settings. The kiosk server (hardware/path-b/s660-api.js) keeps them on /persist and
 // holds the same list of allowed values: keep the two in step.
@@ -18,6 +19,7 @@ export interface Settings {
   gearPopup: 0 | 1 | 2 | 3 | 4 | 5 // seconds the gear shows after a shift, over any page; 0 = off
   vsaPopup: 0 | 1 | 2 | 3 | 4 | 5 // seconds AHA / VSA / ABS shows after an intervention, over any page; 0 = off
   accent: AccentId // the highlight colour, one of the S660's paints (accent.ts)
+  knobSensitivity: KnobSensitivity // low = two knob clicks make one step (knobFilter.ts)
 }
 
 export type SettingKey = keyof Settings
@@ -40,6 +42,7 @@ export const defaultSettings: Settings = {
   gearPopup: 2,
   vsaPopup: 2,
   accent: DEFAULT_ACCENT,
+  knobSensitivity: 'normal',
 }
 
 // The values a key steps through, in order, when the knob is pressed on its row.
@@ -58,6 +61,7 @@ const CYCLES: { [K in CycleKey]: readonly Settings[K][] } = {
   gearPopup: [0, 1, 2, 3, 4, 5],
   vsaPopup: [0, 1, 2, 3, 4, 5],
   accent: ACCENT_IDS,
+  knobSensitivity: ['normal', 'low'],
 }
 
 export const nextValue = <K extends CycleKey>(settings: Settings, key: K): Settings[K] => {

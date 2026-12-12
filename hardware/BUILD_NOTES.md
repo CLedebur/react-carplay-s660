@@ -3148,3 +3148,27 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
 The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
 ignition on in the garage: CarPlay should stop about 3 s after the handbrake is on (on a marked network), and start
 again when it is released.
+
+## 47. 2026-12-12 — Knob filter and Knob sensitivity (Settings > Options)
+
+Complaint: in CarPlay the smallest knob movement moves the selection, worst when pushing. Nothing filtered the knob:
+each OPERA `42 0A`/`42 0B` message became one 25 ms arrow-key pulse on the Pico and one CarPlay step.
+
+**Recording** (read-only, `/dev/input/…OPERA_MITM…-event-kbd` with kernel timestamps; 58 events). One detent always sends
+exactly **one** message: the panel is not double-counting. Ten deliberate pushes (held 80–216 ms) had no turn during
+or just before them. The strays that did show: a second same-way click **88 and 104 ms** after a lone deliberate
+click (deliberate spins never came faster than ~230 ms apart), and an other-way click **296 ms** after a click (the
+hand settling).
+
+**`knobFilter.ts`**, applied in `App.tsx` before the native UI and CarPlay. Every rule only drops a click; nothing is
+delayed:
+1. A same-way click within 150 ms of a lone click (one after ≥ 0.5 s still) is dropped.
+2. An other-way click within 350 ms of the last kept click is dropped.
+3. Turns while the knob is pushed, and for 150 ms after release, are dropped.
+Replaying the recording (`knobFilter.test.ts`) drops exactly the three strays above and keeps every other click.
+
+**Knob sensitivity: Low** (Settings > Options, and the web interface's Settings): two kept clicks the same way, within
+1.5 s, make one step. This is the only answer to a light brush that really moves one detent, which the electronics
+cannot tell from a deliberate click.
+
+Not yet judged in the car.

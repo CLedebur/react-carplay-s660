@@ -225,6 +225,7 @@ const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: S
   accent: { label: 'Highlight colour', show: v => accentOf(v).name, swatch: v => accentOf(v).hex },
   carplayEnabled: { label: 'CarPlay (off: the phone cannot connect)', check: true },
   autoRunCarplay: { label: 'Automatically run CarPlay when the car starts', check: true },
+  knobSensitivity: { label: 'Knob sensitivity', show: v => (v === 'normal' ? 'Normal' : 'Low · 2 clicks a step') },
   units: { label: 'Temperature units', show: v => (v === 'c' ? '°C' : '°F') },
   clock: { label: 'Clock', show: v => (v === '24h' ? '24-hour' : '12-hour') },
   handDrive: { label: 'Hand drive (CarPlay sidebar side)', show: v => (v === 'rhd' ? 'Right' : 'Left') },

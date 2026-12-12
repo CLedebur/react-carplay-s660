@@ -242,7 +242,7 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
       if (result.hold) beginHold(result.hold)
       return null
     },
-    [beginHold, cancelHold, setUi],
+    [beginHold, cancelHold, notePin, setUi],
   )
 
   return { ui, carplayShown, holding, power, lastKey, netBusy, pinNotice, onControl }
