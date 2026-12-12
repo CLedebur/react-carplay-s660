@@ -57,7 +57,7 @@ const setFixedPin = pin => {
 const clearFixedPin = () => fs.rmSync(PIN_FILE, { force: true })
 
 const LABELS = {
-  carplayEnabled: 'CarPlay (off: the phone cannot connect)',
+  carplayEnabled: 'Enable CarPlay',
   autoRunCarplay: 'Automatically run CarPlay when the car starts',
   units: 'Temperature units',
   distanceUnits: 'Speed and distance',
@@ -65,14 +65,43 @@ const LABELS = {
   handDrive: 'Hand drive (CarPlay sidebar side)',
   fps: 'Video frame rate',
   wifiBand: 'Dongle Wi-Fi band',
-  nightMode: 'CarPlay night mode',
+  nightMode: 'CarPlay day/night mode',
   carplayShape: 'CarPlay picture',
   carplayWidth: 'CarPlay width (needs Restart CarPlay)',
   driveLog: 'Drive recording',
-  gearPopup: 'Gear pop-up (seconds, 0 = off)',
-  vsaPopup: 'AHA / VSA pop-up (seconds, 0 = off)',
+  gearPopup: 'Gear pop-up',
+  vsaPopup: 'AHA / VSA pop-up',
   accent: 'Highlight colour',
   knobSensitivity: 'Knob sensitivity',
+}
+// The web Settings page, in groups (every setting with a list of values must be in one; glassAspect is a range, set on
+// the unit's Display tab).
+const SETTING_GROUPS = [
+  ['CarPlay', ['carplayEnabled', 'autoRunCarplay', 'nightMode', 'handDrive', 'carplayShape', 'carplayWidth', 'fps', 'wifiBand']],
+  ['Display and units', ['accent', 'units', 'distanceUnits', 'clock']],
+  ['Pop-ups', ['gearPopup', 'vsaPopup']],
+  ['Controls', ['knobSensitivity']],
+  ['Drive recording', ['driveLog']],
+]
+// Values whose wording depends on the setting (the rest use VALUE_LABELS).
+const KEY_VALUE_LABELS = {
+  carplayEnabled: { true: 'Enabled', false: 'Disabled' },
+  nightMode: { auto: 'Auto (night while the car\'s lights are on)', day: 'Day', night: 'Night' },
+  gearPopup: { 0: 'Off' },
+  vsaPopup: { 0: 'Off' },
+}
+const valueLabel = (k, v) => {
+  const own = KEY_VALUE_LABELS[k] && KEY_VALUE_LABELS[k][v]
+  if (own !== undefined) return own
+  if (k === 'gearPopup' || k === 'vsaPopup') return `${v} second${v === 1 ? '' : 's'}`
+  if (k === 'fps') return `${v} fps`
+  return VALUE_LABELS[v] ?? String(v)
+}
+// The highlight colours, as carplay-web-app/src/accent.ts ACCENTS (same ids and order), for the picker's swatches.
+const ACCENT_HEX = {
+  admiralGray: '#4f4f4f', carnivalYellow2: '#ffd400', flameRed: '#e62e1f', starWhite: '#ffffff', mysticNight: '#3f2460',
+  beachBlue: '#32a4eb', velvetMaroon: '#723918', hidaIvory: '#fef1ca', nightHawkBlack: '#000000', britishGreen: '#364a25',
+  frenchBlue: '#1b66b3', alabasterSilver: '#d4d4d4', activeGreen: '#94c857', sonicGray: '#d5ddef',
 }
 const WIFI_RULE_LABELS = {
   stopCarplay: ['Stop CarPlay while connected to this network', 'only while the handbrake is on; releasing it starts CarPlay'],
@@ -172,7 +201,11 @@ li.net .top{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline}li.net .top
 .tag{border:1px solid var(--line);border-radius:12px;padding:0 8px;font-size:14px;color:var(--dim)}.tag.ok{color:var(--ok);border-color:var(--ok)}
 .bars{letter-spacing:1px;font-size:16px}.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .acts form{display:inline-flex;gap:6px;align-items:center;margin:0}.acts button,.acts summary{padding:6px 12px;font-size:16px}
-summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}button.on{border-color:var(--accent)}.vedit{margin-top:10px;border-top:1px solid var(--line);padding-top:4px}.vedit p{margin:8px 0}
+summary{cursor:pointer;border:2px solid var(--line);border-radius:6px;font-weight:700;list-style:none}details[open]>summary{border-color:var(--accent)}button.on{border-color:var(--accent)}
+details.cpick{position:relative}details.cpick>summary{display:flex;gap:10px;align-items:center;padding:10px 12px;font-weight:400}
+details.cpick>summary::after{content:'▾';margin-left:auto}.copts{display:grid;gap:4px;margin-top:6px;padding:6px;border:2px solid var(--line);border-radius:6px;background:var(--bg)}
+.copt{display:flex;gap:10px;align-items:center;text-align:left;font-weight:400;border-color:transparent;padding:8px 10px}.copt.on{border-color:var(--accent);font-weight:700}
+.sw{flex:none;width:22px;height:22px;border-radius:4px;border:2px solid var(--line);display:inline-block}.vedit{margin-top:10px;border-top:1px solid var(--line);padding-top:4px}.vedit p{margin:8px 0}
 details form{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}details input{width:auto;flex:1;min-width:10em}
 .card{border:2px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}.card.focus{border-color:var(--accent)}
 .toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:#000;padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
@@ -189,6 +222,13 @@ form.rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}form.
 const CLIENT_JS = `
 // VPN page: a chosen .conf file is read here, in the browser, into the paste box (and its file name into Name, if
 // empty), so the import is the same checked path as a paste. Nothing is sent until Save profile.
+// Settings page: the highlight colour list (a <details> styled like the unit's picker) fills its hidden input.
+window.s660PickColour=function(b){
+  var d=b.closest('details');var f=d.previousElementSibling;f.value=b.dataset.v;
+  d.querySelector('summary').innerHTML=b.innerHTML;
+  d.querySelectorAll('.copt').forEach(function(o){o.classList.toggle('on',o===b);o.setAttribute('aria-selected',o===b)});
+  d.open=false;
+};
 window.s660LoadConf=function(input){
   var file=input.files&&input.files[0];if(!file)return;
   if(file.size>16000){alert('That file is too big for a WireGuard configuration.');input.value='';return}
@@ -444,20 +484,27 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
 
   const settingsPage = url => {
     const cur = readSettings()
-    const fields = Object.keys(SETTINGS)
-      .filter(k => SETTINGS[k].allowed) // glassAspect is a range, set on the unit's own Display tab
-      .map(k => {
-        const opts = SETTINGS[k].allowed
-          .map(v => `<option value="${esc(JSON.stringify(v))}"${v === cur[k] ? ' selected' : ''}>${esc(VALUE_LABELS[v] ?? v)}${k === 'fps' ? ' fps' : ''}</option>`)
+    const field = k => {
+      if (!SETTINGS[k] || !SETTINGS[k].allowed) return ''
+      const label = `<label for="${k}">${esc(LABELS[k] || k)}</label>`
+      // The highlight colour: a list with each paint's swatch, as on the unit (a native <select> cannot show colours).
+      if (k === 'accent') {
+        const sw = v => `<i class="sw" style="background:${ACCENT_HEX[v] || '#888'}"></i>`
+        const items = SETTINGS[k].allowed
+          .map(v => `<button type="button" role="option" class="copt${v === cur[k] ? ' on' : ''}" data-v="${esc(JSON.stringify(v))}" aria-selected="${v === cur[k]}" onclick="s660PickColour(this)">${sw(v)}<span>${esc(valueLabel(k, v))}</span></button>`)
           .join('')
-        return `<label for="${k}">${esc(LABELS[k] || k)}</label><select id="${k}" name="${k}">${opts}</select>`
-      })
-      .join('')
-    return page(
-      'Settings',
-      `${flash(url)}<h1>Settings</h1><form method="post" action="/settings">${fields}<p><button>Save</button></p></form>
-<p class="dim">Hand drive, frame rate, Wi-Fi band and CarPlay width only reach the dongle when CarPlay restarts: use <a href="/power">Power → Restart CarPlay</a>.</p>`,
-    )
+        return `${label}<input type="hidden" id="${k}" name="${k}" value="${esc(JSON.stringify(cur[k]))}"><details class="cpick"><summary id="${k}-now">${sw(cur[k])}<span>${esc(valueLabel(k, cur[k]))}</span></summary><div class="copts" role="listbox">${items}</div></details>`
+      }
+      const opts = SETTINGS[k].allowed.map(v => `<option value="${esc(JSON.stringify(v))}"${v === cur[k] ? ' selected' : ''}>${esc(valueLabel(k, v))}</option>`).join('')
+      return `${label}<select id="${k}" name="${k}">${opts}</select>`
+    }
+    const groups = SETTING_GROUPS.map(
+      ([title, keys]) =>
+        `<h2>${esc(title)}</h2><div class="card">${keys.map(field).join('')}${
+          title === 'CarPlay' ? '<p class="dim">Hand drive, frame rate, Wi-Fi band and CarPlay width reach the dongle when CarPlay restarts: <a href="/power">Power → Restart CarPlay</a>.</p>' : ''
+        }</div>`,
+    ).join('')
+    return page('Settings', `${flash(url)}<h1>Settings</h1><form method="post" action="/settings">${groups}<p><button>Save</button></p></form>`)
   }
 
   // ---- vehicle, live

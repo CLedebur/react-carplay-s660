@@ -223,7 +223,7 @@ const PowerButton = ({ action, holding, focus }: { action: HoldAction; holding: 
 
 const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: SettingsValues[K]) => string; swatch?: (v: SettingsValues[K]) => string } } = {
   accent: { label: 'Highlight colour', show: v => accentOf(v).name, swatch: v => accentOf(v).hex },
-  carplayEnabled: { label: 'CarPlay (off: the phone cannot connect)', check: true },
+  carplayEnabled: { label: 'Enable CarPlay', check: true },
   autoRunCarplay: { label: 'Automatically run CarPlay when the car starts', check: true },
   knobSensitivity: { label: 'Knob sensitivity', show: v => (v === 'normal' ? 'Normal' : 'Low · 2 clicks a step') },
   units: { label: 'Temperature units', show: v => (v === 'c' ? '°C' : '°F') },
@@ -232,7 +232,7 @@ const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: S
   handDrive: { label: 'Hand drive (CarPlay sidebar side)', show: v => (v === 'rhd' ? 'Right' : 'Left') },
   fps: { label: 'Video frame rate', show: v => `${v} fps` },
   wifiBand: { label: 'Dongle Wi-Fi band', show: v => (v === '5ghz' ? '5 GHz' : '2.4 GHz') },
-  nightMode: { label: 'CarPlay night mode', check: true },
+  nightMode: { label: 'CarPlay day/night mode', show: v => (v === 'auto' ? 'Auto · with the lights' : v === 'day' ? 'Day' : 'Night') },
   carplayWidth: { label: 'CarPlay width (after Reload)', show: v => `${v} px${v === 896 ? ' · true shape' : ''}` },
   carplayShape: { label: 'CarPlay picture', show: v => (v === 'fill' ? 'Fill screen' : 'True shape') },
   gearPopup: { label: 'Gear pop-up', show: v => (v === 0 ? 'Off' : `${v} s`) },

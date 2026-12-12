@@ -29,6 +29,7 @@ import { useNetRules } from './useNetRules'
 import { filterKnob, initialKnobFilter } from './knobFilter'
 import { useSystemStats } from './useSystemStats'
 import { useVehicle, VEHICLE_POLL_MS, VEHICLE_STATUS_POLL_MS } from './useVehicle'
+import { initialAutoNight, stepAutoNight } from './nightMode'
 import { InitEvent, RenderErrorEvent } from './worker/render/RenderEvents'
 
 // Display vs. video geometry (BUILD_NOTES 22.8). The S660 glass is 135x72 mm (1.875:1) behind a
@@ -67,7 +68,7 @@ const buildConfig = (s: Settings): Partial<DongleConfig> => ({
   mediaDelay: 300,
   hand: s.handDrive === 'rhd' ? HandDriveType.RHD : HandDriveType.LHD,
   wifiType: s.wifiBand,
-  nightMode: s.nightMode,
+  nightMode: s.nightMode === 'night', // Auto is sent as a command once the car's lights are known
 })
 
 const RETRY_DELAY_MS = 30000
@@ -402,12 +403,15 @@ function App() {
     pinFixed: pinFixedKnown,
   })
 
-  // Night mode also changes while CarPlay runs, so it is sent as a command, not only at start.
+  // Night mode also changes while CarPlay runs, so it is sent as a command, not only at start. Auto follows the car's
+  // lights (nightMode.ts); `vehicle` is polled below, at least every 2 s while Auto is chosen.
+  const [autoNight, setAutoNight] = useState(initialAutoNight)
+  const night = settings.nightMode === 'night' || (settings.nightMode === 'auto' && autoNight.night)
   useEffect(() => {
     if (!isPlugged) return
-    const command = settings.nightMode ? 'enableNightMode' : 'disableNightMode'
+    const command = night ? 'enableNightMode' : 'disableNightMode'
     carplayWorker.postMessage({ type: 'key', payload: { command } })
-  }, [carplayWorker, isPlugged, settings.nightMode])
+  }, [carplayWorker, isPlugged, night])
   const onHeadUnitControl = headUnit.onControl
   // Stray knob clicks are dropped before anything sees them, the menus and CarPlay alike (knobFilter.ts).
   const knobFilter = useRef(initialKnobFilter)
@@ -432,7 +436,10 @@ function App() {
   const vehicleOpen = nativeShowing && headUnit.ui.panel === 'vehicle'
   // Any native page shows the outside temperature beside the clock, so the slow poll runs on all of them.
   // The gear pop-up shows over every page and CarPlay, at the fast rate so a shift shows promptly.
-  const vehicle = useVehicle(vehicleOpen || settings.gearPopup > 0 || settings.vsaPopup > 0 ? VEHICLE_POLL_MS : nativeShowing ? VEHICLE_STATUS_POLL_MS : null)
+  const vehicle = useVehicle(
+    vehicleOpen || settings.gearPopup > 0 || settings.vsaPopup > 0 ? VEHICLE_POLL_MS : nativeShowing || settings.nightMode === 'auto' ? VEHICLE_STATUS_POLL_MS : null,
+  )
+  useEffect(() => setAutoNight(s => stepAutoNight(s, vehicle?.live ? vehicle.headlights : null, Date.now())), [vehicle])
   const stats = useSystemStats(nativeShowing ? (settingsOpen ? 2000 : 10000) : null, settingsOpen)
   const networkPageOpen = settingsOpen && headUnit.ui.tab.settings === 'network'
   const { network, refresh: refreshNetwork } = useNetwork(networkPageOpen ? 3000 : null)

@@ -333,7 +333,7 @@ const SETTINGS = {
   handDrive: { default: 'rhd', allowed: ['rhd', 'lhd'] },
   fps: { default: 30, allowed: [30, 60] },
   wifiBand: { default: '5ghz', allowed: ['5ghz', '2.4ghz'] },
-  nightMode: { default: false, allowed: [true, false] },
+  nightMode: { default: 'auto', allowed: ['auto', 'day', 'night'] }, // auto: with the car's lights
   carplayWidth: { default: 896, allowed: [848, 896] },
   carplayShape: { default: 'fill', allowed: ['fill', 'exact'] },
   // Visible glass width / height x 1000: a range, not a list (carplay-web-app/src/settings.ts GLASS_ASPECT).
@@ -360,6 +360,8 @@ const readSettings = () => {
   try {
     saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'))
   } catch {}
+  // nightMode was on/off before 2026-12-12: on is Night, off is now Auto.
+  if (typeof saved.nightMode === 'boolean') saved.nightMode = saved.nightMode ? 'night' : 'auto'
   return Object.fromEntries(
     Object.entries(SETTINGS).map(([k, spec]) => [k, isAllowed(spec, saved[k]) ? saved[k] : spec.default]),
   )

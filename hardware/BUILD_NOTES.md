@@ -3190,6 +3190,18 @@ Vehicle panel's speed, wheel speeds and odometer; on the web interface, the live
 odometer; the dash's economy becomes UK mpg, 1 km/L = 2.8248 mpg) and the Drives list and drive pages (distance, top
 speed, odometer, the speed chart). Fuel stays in litres, as UK pumps sell it.
 
+### 46.4c Settings page groups, colour picker, CarPlay day/night (2026-12-12)
+
+- The web interface's Settings page is in groups (`SETTING_GROUPS` in `web-admin.js`): CarPlay, Display and units,
+  Pop-ups, Controls, Drive recording. The highlight colour is a list with each paint's swatch, like the unit's own
+  picker, instead of a native drop-down (which cannot show colours); it fills a hidden input, so saving is unchanged.
+- Wording: "Enable CarPlay" (Enabled / Disabled), the pop-ups' first choice is "Off", then "1 second" … "5 seconds".
+- **CarPlay day/night mode** replaces the on/off night mode: `auto` (default), `day`, `night`. Auto follows the
+  car's lights, like a factory head unit's illumination wire: night once the parking lights or headlights are on,
+  day once they are off, each held 3 s first so a high-beam flash never flips it (`nightMode.ts`, unit-tested). With
+  Auto chosen the vehicle data is polled at least every 2 s, CarPlay included. A saved `true` becomes Night and
+  `false` becomes Auto (`readSettings` in `s660-api.js`). Not yet seen in the car at dusk.
+
 ### 46.5 Not yet verified in the car
 
 The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
