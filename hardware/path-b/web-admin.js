@@ -874,9 +874,20 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
     if (path.startsWith('/vpn/') && post && !netRules) return redirect(res, '/vpn', 'The network rules are not installed on this unit.')
     if (path === '/vpn/add' && post) {
       const f = await readForm(req, 16384)
+      const id = `wg-${(f.get('name') || '').trim()}`
       const err = await importVpn((f.get('name') || '').trim(), f.get('conf') || '')
-      if (!err) netRules.service.poke()
-      return redirect(res, '/vpn', err || `Saved wg-${(f.get('name') || '').trim()}. Press "Use this one" to choose it.`)
+      if (err) return redirect(res, '/vpn', err)
+      // The only profile there is becomes the chosen one. With others already there, the choice is left alone
+      // (none chosen may mean "Don't use a VPN" on purpose).
+      const profiles = await netRules.service.wireguardProfiles()
+      const first = profiles.length === 1 && profiles[0].name === id
+      if (first) {
+        const rules = netRules.readRules()
+        rules.vpn.active = id
+        netRules.writeRules(rules)
+      }
+      netRules.service.poke()
+      return redirect(res, '/vpn', first ? `Saved ${id}. It is your only profile, so it is the VPN now.` : `Saved ${id}. Press "Use this one" to choose it.`)
     }
     if (path === '/vpn/use' && post) {
       const name = (await readForm(req)).get('name') || ''
