@@ -128,6 +128,17 @@ form.rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}form.
 .gdot{width:180px;height:180px}.gdot circle.ring{fill:none;stroke:var(--line)}.gdot circle.dot{fill:var(--accent)}`
 
 const CLIENT_JS = `
+// VPN page: a chosen .conf file is read here, in the browser, into the paste box (and its file name into Name, if
+// empty), so the import is the same checked path as a paste. Nothing is sent until Save profile.
+window.s660LoadConf=function(input){
+  var file=input.files&&input.files[0];if(!file)return;
+  if(file.size>16000){alert('That file is too big for a WireGuard configuration.');input.value='';return}
+  file.text().then(function(text){
+    document.getElementById('conf').value=text;
+    var n=document.getElementById('vname');
+    if(!n.value)n.value=file.name.replace(/[.]conf$/i,'').replace(/^wg-/i,'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,12);
+  })
+};
 (function(){
   function toast(msg){var t=document.createElement('div');t.className='toast';t.textContent=msg;document.body.appendChild(t);setTimeout(function(){t.remove()},5000)}
   function swap(html){var d=new DOMParser().parseFromString(html,'text/html');var m=d.querySelector('main');if(m){document.querySelector('main').replaceWith(m);var f=m.querySelector('.msg');if(f){toast(f.textContent);f.remove()}bind()}}
@@ -639,7 +650,8 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
 <h2>Add a profile</h2>
 <form data-ajax method="post" action="/vpn/add" class="card">
 <label for="vname">Name <span class="dim">(letters, digits, - and _; up to 12)</span></label><input id="vname" name="name" type="text" maxlength="12" pattern="[A-Za-z0-9_-]{1,12}" required autocomplete="off" autocapitalize="off" placeholder="home">
-<label for="conf">WireGuard configuration <span class="dim">(paste the whole .conf: [Interface] and [Peer])</span></label>
+<label for="conffile">WireGuard .conf file <span class="dim">(optional: fills in the box below)</span></label><input id="conffile" type="file" accept=".conf,text/plain" onchange="s660LoadConf(this)">
+<label for="conf">WireGuard configuration <span class="dim">(or paste the whole .conf: [Interface] and [Peer])</span></label>
 <textarea id="conf" name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px"></textarea>
 <p><button>Save profile</button> <span class="dim">It contains your private key: add it over your home Wi-Fi, not a public network.</span></p></form>
 <p class="dim">To reach only your home network, set the peer's AllowedIPs to its subnet (for example 192.168.1.0/24). 0.0.0.0/0 sends all of the unit's traffic home.</p>`,

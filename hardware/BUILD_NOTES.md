@@ -3146,6 +3146,9 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
 - Verified on the unit with a dummy profile (TEST-NET endpoint, 10.99.0.0/24): import, autoconnect off, up on "any
   link" over Wi-Fi (`wg-e2etest` interface UP), down again on "tethering only", delete. **Not yet tried against the
   real Home Assistant server over the phone's tethering.**
+- **Upload a .conf** (added the same day): the VPN page's file picker reads the file in the browser into the paste
+  box, and its file name into Name if that is empty. Nothing is uploaded until Save profile, so it goes through the
+  same checks as a paste.
 
 ### 46.5 Not yet verified in the car
 
