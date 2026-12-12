@@ -239,15 +239,20 @@ const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: S
   driveLog: { label: 'Drive recording', show: v => (v === 'off' ? 'Off' : v === 'listen' ? 'Listen only' : 'Listen + engine data') },
 }
 
-const OptionRow = <K extends CycleKey>({ k, settings, focus }: { k: K; settings: SettingsValues; focus: FocusId }) => {
+// `paused`: the setting is on, but something else holds it off for now; the text says why (the CarPlay row under a
+// network rule). Shown as a second line in the row, so "paused" never reads as "switched off".
+const OptionRow = <K extends CycleKey>({ k, settings, focus, paused = null }: { k: K; settings: SettingsValues; focus: FocusId; paused?: string | null }) => {
   const meta = OPTIONS[k]
   const value = settings[k]
   return (
     <div className={`optrow f${focusClass(focus, `opt:${k}`)}`}>
       {meta.check && <span className="box">{value ? '✓' : ''}</span>}
-      <span className="lbl">{meta.label}</span>
+      <span className="lbl">
+        {meta.label}
+        {value && paused && <small className="why">{paused}</small>}
+      </span>
       {meta.check ? (
-        <span className="st">{value ? 'ON' : 'OFF'}</span>
+        <span className={`st${value && paused ? ' paused' : ''}`}>{value ? (paused ? 'ON · PAUSED' : 'ON') : 'OFF'}</span>
       ) : (
         <span className="st choice">
           ‹ {meta.swatch && <i className="swatch" style={{ background: meta.swatch(value) }} />}
@@ -365,7 +370,7 @@ const Settings = ({ ui, stats, vehicle, network, web, netRules, pinNotice, netBu
         <div className="card opts">
           <h3>{tab === 'options' ? 'Options' : 'CarPlay'}</h3>
           {keys.map(k => (
-            <OptionRow key={k} k={k} settings={settings} focus={focus} />
+            <OptionRow key={k} k={k} settings={settings} focus={focus} paused={k === 'carplayEnabled' && netRules.hold.active ? `Paused: handbrake on at ${netRules.hold.network ?? 'this network'}. Release it to resume.` : null} />
           ))}
           {tab === 'options' && <WebRow web={web} focus={focus} />}
           {tab === 'options' && <PinRow web={web} focus={focus} notice={pinNotice} />}

@@ -155,6 +155,8 @@
 
 /* settings pages 2-4 */
 .nui .optrow .st.choice { min-width: 0; font-size: 22px; }
+.nui .optrow .st.paused { color: var(--warn); }
+.nui .optrow .lbl small.why { display: block; font-size: 17px; font-weight: 700; margin-top: 2px; color: var(--warn); }
 .nui .optrow { margin-top: 6px; padding: 8px 12px; }
 .nui .maint { margin-top: 6px; height: 62px; display: grid; }
 .nui .note { margin-top: 8px; font-size: 17px; font-weight: 600; line-height: 1.2; }
