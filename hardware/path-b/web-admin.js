@@ -955,8 +955,7 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
       else delete rules.wifi[name]
       netRules.writeRules(rules)
       netRules.service.poke()
-      const said = Object.entries(WIFI_RULE_LABELS).map(([k, [label]]) => `${label}: ${rule[k] ? 'on' : 'off'}`).join('. ')
-      return redirect(res, '/wifi', `"${name}". ${said}.`)
+      return redirect(res, '/wifi', 'Saved.') // the boxes themselves show what is on
     }
     if (path === '/wifi/delete' && post) {
       const name = (await readForm(req)).get('name') || ''
