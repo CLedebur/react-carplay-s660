@@ -208,7 +208,7 @@ details.cpick>summary::after{content:'▾';margin-left:auto}.copts{display:grid;
 .sw{flex:none;width:22px;height:22px;border-radius:4px;border:2px solid var(--line);display:inline-block}.vedit{margin-top:10px;border-top:1px solid var(--line);padding-top:4px}.vedit p{margin:8px 0}
 details form{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}details input{width:auto;flex:1;min-width:10em}
 .card{border:2px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}.card.focus{border-color:var(--accent)}
-.toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:#000;padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
+.toast{position:fixed;left:12px;right:12px;bottom:12px;background:var(--accent);color:var(--on-accent,#000);padding:10px 14px;border-radius:8px;font-weight:700;max-width:736px;margin:0 auto}
 label.inline{display:flex;gap:8px;align-items:center;font-weight:400;margin:8px 0}label.inline input{width:auto}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 24px}td.n{text-align:right;font-variant-numeric:tabular-nums}
 main.wide{max-width:1100px}svg.chart{width:100%;height:auto;display:block;margin:2px 0 14px}svg.chart text{fill:var(--dim);font-size:12px}
@@ -306,13 +306,49 @@ const VEHICLE_JS = `
   poll();
 })();`
 
+// The web interface's accent follows the unit's highlight colour (Settings > Display and units). Links and outlines are
+// drawn on the page's own background, black or white, so the paint is lightened (dark page) or darkened (light page)
+// only as far as it takes to read at 4.5:1; text on an accent block is black or white, whichever reads better.
+const lum = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrastOf = (a, b) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+const mix = (hex, to, t) =>
+  '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - t) + parseInt(to.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('')
+const readableOn = (hex, ground) => {
+  const to = ground === '#000000' ? '#ffffff' : '#000000'
+  for (let t = 0; t <= 1; t += 0.02) if (contrastOf(mix(hex, to, t), ground) >= 4.5) return mix(hex, to, t)
+  return to
+}
+const accentCss = id => {
+  const hex = ACCENT_HEX[id]
+  if (!hex) return ''
+  const vars = ground => {
+    const a = readableOn(hex, ground)
+    return `--accent:${a};--on-accent:${contrastOf(a, '#000000') >= contrastOf(a, '#ffffff') ? '#000' : '#fff'}`
+  }
+  return `:root{${vars('#000000')}}@media (prefers-color-scheme:light){:root{${vars('#ffffff')}}}`
+}
+let currentAccent = () => null // set by createWebAdmin from the saved settings
+
 const page = (title, body, { nav = true, wide = false, fill = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}</style></head><body${fill ? ' class="fill"' : ''}>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}${accentCss(currentAccent())}</style></head><body${fill ? ' class="fill"' : ''}>
 <header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
 <main${wide ? ' class="wide"' : ''}>${body}</main><script>${CLIENT_JS}</script></body></html>`
 
 const createWebAdmin = deps => {
   const { stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives } = deps
+  currentAccent = () => {
+    try {
+      return readSettings().accent
+    } catch {
+      return null
+    }
+  }
   let netRules = deps.netRules || null // s660-netrules.js: the module (rules file) and the running service
   let server = null
   let pin = null // the single-use PIN, used only while no fixed PIN is set
@@ -1110,7 +1146,7 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
   return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
 }
 
-module.exports = { createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
+module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
 
 // `node web-admin.js set-pin` (the PIN on stdin) and `node web-admin.js clear-pin`: s660-web pin, over SSH, for a
 // forgotten PIN. Being logged in to the unit is the proof here, as the screen is for the knob.

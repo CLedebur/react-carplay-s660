@@ -3201,6 +3201,9 @@ speed, odometer, the speed chart). Fuel stays in litres, as UK pumps sell it.
   day once they are off, each held 3 s first so a high-beam flash never flips it (`nightMode.ts`, unit-tested). With
   Auto chosen the vehicle data is polled at least every 2 s, CarPlay included. A saved `true` becomes Night and
   `false` becomes Auto (`readSettings` in `s660-api.js`). Not yet seen in the car at dusk.
+- The web interface's accent (links, outlines, the "Saved." box, charts) follows the highlight colour. On the dark
+  page the paint is lightened, on the light page darkened, only as far as needed to read at 4.5:1 (`accentCss` in
+  `web-admin.js`), so Night Hawk Black shows as grey on the dark page and Star White as grey on the light one.
 
 ### 46.5 Not yet verified in the car
 
