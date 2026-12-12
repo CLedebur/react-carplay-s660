@@ -109,3 +109,51 @@ def test_option_keys():
         "shortcut_2",
         "shortcut_3",
     ]
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "ok"),
+    [
+        ("automation.garage", True),
+        ("script.arriving_home", True),
+        ("light.porch", False),
+        ("lock.front_door", False),
+        ("script.", False),
+        ("script", False),
+        (None, False),
+        (42, False),
+    ],
+)
+def test_only_automations_and_scripts(entity_id, ok):
+    assert commands.runnable(entity_id) is ok
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "state", "reason"),
+    [
+        ("automation.garage", "on", None),
+        ("automation.garage", "off", "automation is turned off"),
+        ("automation.garage", None, "automation not found"),
+        ("automation.garage", "unavailable", "automation unavailable"),
+        # A script is "off" whenever it is not running: that must not refuse it.
+        ("script.arriving_home", "off", None),
+        ("script.arriving_home", "on", None),
+        ("script.arriving_home", None, "script not found"),
+        ("script.arriving_home", "unavailable", "script unavailable"),
+    ],
+)
+def test_refusal(entity_id, state, reason):
+    assert commands.refusal(entity_id, state) == reason
+
+
+def test_run_call():
+    assert commands.run_call("automation.garage") == (
+        "automation",
+        "trigger",
+        {"entity_id": "automation.garage", "skip_condition": True},
+    )
+    assert commands.run_call("script.arriving_home") == (
+        "script",
+        "turn_on",
+        {"entity_id": "script.arriving_home"},
+    )

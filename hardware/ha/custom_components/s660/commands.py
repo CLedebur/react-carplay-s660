@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from .const import CMD_ACK_PREFIX, MAX_AGE_MS, SHORTCUTS
+from .const import CMD_ACK_PREFIX, MAX_AGE_MS, RUNNABLE_DOMAINS, SHORTCUTS
 
 
 class CommandError(ValueError):
@@ -71,3 +71,38 @@ def shortcuts_payload(names: list[tuple[str, str] | None]) -> str:
     for i, item in enumerate(names, start=1):
         out[str(i)] = None if item is None else {"entity_id": item[0], "name": item[1]}
     return json.dumps(out, separators=(",", ":"))
+
+
+def runnable(entity_id: object) -> bool:
+    """An automation or a script: the only things a shortcut may run."""
+    if not isinstance(entity_id, str):
+        return False
+    domain, _, name = entity_id.partition(".")
+    return domain in RUNNABLE_DOMAINS and bool(name)
+
+
+def refusal(entity_id: str, state: str | None) -> str | None:
+    """Why this press must not run, or None. state is None when the entity is missing.
+
+    A script's state is "off" whenever it is not running, so "off" only refuses an
+    automation (where it means turned off).
+    """
+    kind = entity_id.partition(".")[0]
+    if state is None:
+        return f"{kind} not found"
+    if state == "unavailable":
+        return f"{kind} unavailable"
+    if kind == "automation" and state == "off":
+        return "automation is turned off"
+    return None
+
+
+def run_call(entity_id: str) -> tuple[str, str, dict[str, Any]]:
+    """The service call that starts it without waiting for it to finish.
+
+    automation.trigger: like Run actions; its own triggers and conditions are skipped.
+    script.turn_on: starts the script in the background (script.<name> would wait).
+    """
+    if entity_id.startswith("script."):
+        return "script", "turn_on", {"entity_id": entity_id}
+    return "automation", "trigger", {"entity_id": entity_id, "skip_condition": True}

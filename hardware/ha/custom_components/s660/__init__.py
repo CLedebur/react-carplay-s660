@@ -5,8 +5,8 @@ s660/backfill. This integration imports them as external statistics with
 ids s660:*, and answers on s660/backfill/ack.
 
 Shortcuts: the car publishes s660/cmd/<n> when shortcut n is held. If an
-automation is picked for n (Configure), this integration checks the press is
-recent, runs that automation, and answers on s660/cmd/ack/<id>. The mapping
+automation or script is picked for n (Configure), this integration checks the
+press is recent, starts it, and answers on s660/cmd/ack/<id>. The mapping
 lives here, not in the car: a stolen car login can only say "button n was held".
 It also publishes the mapping (retained) on s660/shortcuts for the car's page.
 """
@@ -27,12 +27,20 @@ from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_OFF
+from homeassistant.const import ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.start import async_at_started
 
-from .commands import CommandError, ack_topic, parse_command, shortcuts_payload
+from .commands import (
+    CommandError,
+    ack_topic,
+    parse_command,
+    refusal,
+    run_call,
+    runnable,
+    shortcuts_payload,
+)
 from .const import (
     ACK_TOPIC,
     BACKFILL_TOPIC,
@@ -153,7 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await mqtt.async_subscribe(hass, BACKFILL_TOPIC, _on_backfill, qos=1)
     )
     await _setup_shortcuts(hass, entry)
-    # Picking other automations (Configure) reloads the entry, which re-reads them.
+    # Picking others (Configure) reloads the entry, which re-reads them.
     entry.async_on_unload(entry.add_update_listener(_reload))
     return True
 
@@ -176,11 +184,11 @@ async def _answer(hass: HomeAssistant, command_id: str, error: str | None) -> No
 
 
 async def _setup_shortcuts(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Run the picked automation for each press, and tell the car what is picked."""
+    """Run the picked automation or script for each press, and tell the car what is picked."""
 
     def picked(n: int) -> str | None:
         value = entry.options.get(option_key(n))
-        return value if isinstance(value, str) and value.startswith("automation.") else None
+        return value if runnable(value) else None
 
     async def publish_mapping(_hass: HomeAssistant | None = None) -> None:
         names: list[tuple[str, str] | None] = []
@@ -219,29 +227,22 @@ async def _setup_shortcuts(hass: HomeAssistant, entry: ConfigEntry) -> None:
             # device trigger route) can answer instead.
             return
         state = hass.states.get(entity_id)
-        if state is None:
-            await _answer(hass, command.id, "automation not found")
-            return
-        if state.state == STATE_OFF:
-            await _answer(hass, command.id, "automation is turned off")
+        if (reason := refusal(entity_id, state.state if state else None)) is not None:
+            await _answer(hass, command.id, reason)
             return
         _LOGGER.info("Shortcut %s: running %s", command.n, entity_id)
         try:
-            # Not blocking: "ok" means the automation started. Its actions may take
+            # Not blocking: "ok" means it started. Its actions may take
             # longer than the car waits for an answer (5 s).
-            await hass.services.async_call(
-                "automation",
-                "trigger",
-                {"entity_id": entity_id, "skip_condition": True},
-                blocking=False,
-            )
+            domain, service, data = run_call(entity_id)
+            await hass.services.async_call(domain, service, data, blocking=False)
         except HomeAssistantError as err:
             await _answer(hass, command.id, str(err))
             return
         await _answer(hass, command.id, None)
 
     entry.async_on_unload(await mqtt.async_subscribe(hass, CMD_TOPIC, _on_press, qos=0))
-    # At boot the automations may not be loaded yet, so wait until Home Assistant
+    # At boot the automations and scripts may not be loaded yet, so wait until Home Assistant
     # has started before reading their names. Right away if it already has.
     entry.async_on_unload(async_at_started(hass, publish_mapping))
 

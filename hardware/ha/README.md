@@ -27,7 +27,7 @@ car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto app :1
                                                                       |
                                                     Home Assistant MQTT integration
                                                                       |
-                              s660 integration (backfill, and runs the automation picked per shortcut)
+                              s660 integration (backfill, and runs the automation or script picked per shortcut)
 ```
 
 | Topic | Direction | Use |
@@ -35,8 +35,8 @@ car (Pi) --mqtt over WireGuard, or on the home network--------> Mosquitto app :1
 | `s660/backfill` | car → HA | Hourly statistics rebuilt from drive recordings |
 | `s660/backfill/ack` | HA → car | `{"batch":"<uuid>","ok":true}` or `{"batch":...,"ok":false,"error":"..."}` |
 | `s660/cmd/1` … `s660/cmd/3` | car → HA | Shortcut pressed: `{"id":"<id>","ts":<ms since 1970>}` |
-| `s660/cmd/ack/<id>` | HA → car | `{"ok":true}` when the picked automation started, or `{"ok":false,"error":"..."}` |
-| `s660/shortcuts` | HA → car | Retained: which automation each shortcut runs, `{"1":{"entity_id","name"} or null, ...}`, for the car's web page |
+| `s660/cmd/ack/<id>` | HA → car | `{"ok":true}` when the picked automation or script started, or `{"ok":false,"error":"..."}` |
+| `s660/shortcuts` | HA → car | Retained: which automation or script each shortcut runs, `{"1":{"entity_id","name"} or null, ...}`, for the car's web page |
 | `homeassistant/+/s660/#` | car → HA | MQTT discovery (the shortcut device triggers) |
 
 ## Setup checklist
@@ -162,13 +162,13 @@ network. If the broker has a TLS certificate, `mqtts://<address>:8883` is encryp
 3. Restart Home Assistant: **Settings > Tools > Restart**, then **Restart Home Assistant** in the pop-up.
 4. Open **Settings > Devices & services > Add integration** and add **S660 head unit**.
    There is nothing to fill in.
-5. Select **Configure** on it and pick the automation each shortcut runs (see
+5. Select **Configure** on it and pick the automation or script each shortcut runs (see
    [Shortcuts](#shortcuts)).
 
 ## What the integration does
 
-It does two jobs: it imports the backfill, and it runs the automations picked for the
-shortcuts ([Shortcuts](#shortcuts)).
+It does two jobs: it imports the backfill, and it runs the automations or scripts picked for
+the shortcuts ([Shortcuts](#shortcuts)).
 
 It subscribes to `s660/backfill`. For each batch it:
 
@@ -213,26 +213,30 @@ The car shows three shortcuts. A press publishes `{"id":"<id>","ts":<ms>,"n":<n>
 `s660/cmd/1`, `s660/cmd/2` or `s660/cmd/3`. The car never says *what* to run: the
 mapping lives in Home Assistant, so a stolen car login can only say "button 2 was held".
 
-### Pick an automation per shortcut (the usual way)
+### Pick an automation or script per shortcut (the usual way)
 
-**Settings > Devices & services > S660 head unit > Configure.** Pick one automation per
-shortcut (any existing automation, whatever its name), or leave it empty. For each press of
+**Settings > Devices & services > S660 head unit > Configure.** Pick one automation or
+script per shortcut (any existing one, whatever its name), or leave it empty. For each press of
 a shortcut that has an automation picked, the integration:
 
 1. Checks the press (`commands.py`): a valid id, and a `ts` within 30 s of now (`abs`, so a
    wrong car clock fails too). A message that waited in a queue never opens the garage later.
-2. Answers `{"ok":false,"error":...}` if the press is too old, the automation is missing, or
-   it is turned off. The car shows *Home Assistant said no*.
-3. Calls `automation.trigger` on it, the same as **Run actions** in the editor: its actions
-   run, its own triggers and conditions are skipped.
+2. Answers `{"ok":false,"error":...}` if the press is too old, the entity is missing or
+   unavailable, or an automation is turned off. The car shows *Home Assistant said no*.
+   (A script's state is `off` whenever it isn't running, so that never refuses a script.)
+3. Starts it without waiting (`run_call` in `commands.py`):
+   - an automation with `automation.trigger`, the same as **Run actions**: its actions run,
+     its own triggers and conditions are skipped;
+   - a script with `script.turn_on`, which starts it in the background. A script already
+     running follows its own `mode` (single: the press does nothing).
 4. Answers `{"ok":true}` once it has started. The car shows *Sent*. A failing action later on
    shows in the automation's traces, not in the car.
 
 It also publishes the mapping, retained, on `s660/shortcuts` (at start, and again whenever
 Configure is saved). The car's Home Assistant web page shows it under each shortcut's name.
-A renamed automation shows its new name after the next Configure or restart.
+A renamed automation or script shows its new name after the next Configure or restart.
 
-The names in the car are set on the car's web page; the automation's own name doesn't
+The names in the car are set on the car's web page; the picked entity's own name doesn't
 matter.
 
 ### Or write your own automation per shortcut (advanced)
@@ -398,8 +402,9 @@ The first window prints `{"batch":"test-1","ok":true}`. Then check
 
 ## Not yet verified
 
-- The shortcut pickers (options flow) and `automation.trigger` path were written against
-  Home Assistant's dev branch source (2026-12) and checked by unit tests of `commands.py`.
+- The shortcut pickers (options flow) and the `automation.trigger` / `script.turn_on` paths
+  were written against Home Assistant's dev branch source (2026-12) and checked by unit
+  tests of `commands.py`.
   They have not run on a live Home Assistant yet.
 - The integration has only been checked by the unit tests and by reading Home Assistant's
   recorder source (dev branch, 2027.1). It has not run on a live Home Assistant yet.
