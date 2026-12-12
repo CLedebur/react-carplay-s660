@@ -337,7 +337,7 @@ let currentAccent = () => null // set by createWebAdmin from the saved settings
 
 const page = (title, body, { nav = true, wide = false, fill = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}${accentCss(currentAccent())}</style></head><body${fill ? ' class="fill"' : ''}>
-<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
+<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/ha">Home Assistant</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
 <main${wide ? ' class="wide"' : ''}>${body}</main><script>${CLIENT_JS}</script></body></html>`
 
 const createWebAdmin = deps => {
@@ -350,6 +350,7 @@ const createWebAdmin = deps => {
     }
   }
   let netRules = deps.netRules || null // s660-netrules.js: the module (rules file) and the running service
+  let homeAssistant = deps.homeAssistant || null // s660-ha.js: { mod, service, gate }, or null when not installed
   let server = null
   let pin = null // the single-use PIN, used only while no fixed PIN is set
   let lastActivity = 0
@@ -763,6 +764,62 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
     )
   }
 
+  // ---- Home Assistant (s660-ha.js, BUILD_NOTES §48). Set up only here, never with the knob: the settings are long.
+  // A fixed PIN is required first: it is the shortcuts' fallback unlock, and a single-use PIN is shown on the screen,
+  // where anyone in the car could read it.
+  const haPage = async (url, req) => {
+    if (!homeAssistant) return page('Home Assistant', '<h1>Home Assistant</h1><p class="bad">Home Assistant is not installed on this unit (s660-ha.js, or its mqtt package: run npm ci in ~/carplay-kiosk).</p>')
+    if (!pinIsFixed()) {
+      return page(
+        'Home Assistant',
+        `${flash(url)}<h1>Home Assistant</h1>
+<div class="card focus"><b>First, set a fixed PIN.</b><p>The shortcuts unlock by themselves only when the engine is running <b>and</b> your phone is here. When either is missing (a lost or flat phone), the fixed PIN unlocks them. The web interface uses the same PIN from now on.</p></div>
+<form method="post" action="/ha/pin" class="card">
+<label for="p1">New PIN <span class="dim">(6 digits)</span></label><input id="p1" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
+<label for="p2">The same PIN again</label><input id="p2" name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
+<p><button>Save PIN</button></p></form>`,
+      )
+    }
+    const c = homeAssistant.mod.readConfig()
+    const st = homeAssistant.service.status()
+    const g = homeAssistant.gate.state()
+    const days = c.cfExpires ? Math.floor((Date.parse(`${c.cfExpires}T00:00:00Z`) - Date.now()) / 86400000) : null
+    const expiry =
+      days === null ? '' : days < 0 ? '<p class="bad">The Cloudflare service token has expired: the unit cannot reach Home Assistant. Make a new one.</p>' : days <= 30 ? `<p class="bad">The Cloudflare service token expires in ${days} day${days === 1 ? '' : 's'}. Make a new one before then.</p>` : ''
+    const conn = !st.configured
+      ? 'Not set up yet.'
+      : st.connected
+        ? '<span class="ok">● connected</span>'
+        : `<span class="bad">not connected</span>${st.lastError ? `: ${esc(st.lastError)}` : ''} (it keeps trying every 10 s)`
+    const yes = (v, t, f) => (v ? `<span class="ok">${t}</span>` : `<span class="dim">${f}</span>`)
+    const phone = (await network()).bluetoothProfile
+    const input = (id, label, value, extra = '') =>
+      `<label for="${id}">${label}</label><input id="${id}" name="${id}" value="${esc(value)}" autocomplete="off" autocapitalize="off" ${extra}>`
+    return page(
+      'Home Assistant',
+      `${flash(url)}<h1>Home Assistant</h1>
+<div class="card focus">${conn}${expiry}
+${st.backfill ? `<p>Drive history: ${st.backfill.pendingHours ? `${st.backfill.pendingHours} hour${st.backfill.pendingHours === 1 ? '' : 's'} waiting to send` : 'all sent'}${st.backfill.lastError ? ` · <span class="bad">Home Assistant refused the last batch: ${esc(st.backfill.lastError)}</span>` : ''}</p>` : ''}
+<p>Shortcuts: ${g.unlocked ? '<span class="ok">unlocked</span>' : 'locked'} · engine ${yes(g.engine, 'running', 'not running')} · phone ${yes(g.phone, 'here', 'not checked or not found')}${g.pinUnlocked ? ' · unlocked with the PIN' : ''}${g.pinBlocked ? ' · <span class="bad">PIN blocked after too many wrong tries (unlocks again with engine + phone)</span>' : ''}</p></div>
+<form method="post" action="/ha/save" class="card">
+<label class="inline"><input type="checkbox" name="enabled" value="1"${c.enabled ? ' checked' : ''}> Connect to Home Assistant</label>
+<h2>MQTT broker</h2>
+${input('url', 'Address <span class="dim">(wss://, through Cloudflare Tunnel)</span>', c.url, 'placeholder="wss://mqtt.example.org" pattern="wss?://.+"')}
+${input('username', 'User name <span class="dim">(the broker user for the car, for example s660)</span>', c.username)}
+${input('password', 'Password', c.password ? KEPT : '', 'type="password"')}
+<h2>Cloudflare Access service token</h2>
+${input('cfId', 'Client ID <span class="dim">(ends in .access)</span>', c.cfId)}
+${input('cfSecret', 'Client secret', c.cfSecret ? KEPT : '', 'type="password"')}
+${input('cfExpires', 'Expires on', c.cfExpires || '', 'type="date"')}
+<h2>Shortcuts</h2>
+<p class="dim">The names shown in the switcher (hold Mode). What each one does is an automation in Home Assistant.</p>
+${[0, 1, 2].map(i => input(`label${i + 1}`, `Shortcut ${i + 1}`, c.labels[i], 'maxlength="24"')).join('')}
+<p><button>Save and connect</button> <span class="dim">The password and secret are sent to the unit: save them over your home Wi-Fi, not a public network.</span></p></form>
+<h2>Your phone</h2>
+<p>${phone ? `The phone that counts is the one set up for Bluetooth tethering: <b>${esc(phone)}</b>.` : '<span class="bad">No phone is set up for Bluetooth tethering, so the shortcuts unlock only with the PIN.</span>'} Opening the switcher checks for it over Bluetooth (it needs Personal Hotspot on).</p>`,
+    )
+  }
+
   // ---- WireGuard (NetworkManager profiles; s660-netrules.js brings the chosen one up and down)
   const VPN_WHEN_LABELS = { tether: "Only through the phone's Bluetooth tethering (on a drive)", always: 'On any connection (Wi-Fi too)' }
   const vpnPage = async url => {
@@ -1118,6 +1175,42 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
       const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
       return redirect(res, '/vpn', r.ok ? `Deleted ${name}.` : 'Could not delete that profile.')
     }
+    if (path === '/ha' && !post) return send(res, 200, await haPage(url, req))
+    if (path.startsWith('/ha/') && post && !homeAssistant) return redirect(res, '/ha', 'Home Assistant is not installed on this unit.')
+    if (path === '/ha/pin' && post) {
+      const f = await readForm(req)
+      if (pinIsFixed()) return redirect(res, '/ha', 'A fixed PIN is already set. Change it on the unit (Settings > Options) or with s660-web pin.')
+      const pinNew = f.get('pin') || ''
+      if (!PIN_RE.test(pinNew)) return redirect(res, '/ha', 'A PIN is 6 digits.')
+      if (pinNew !== f.get('again')) return redirect(res, '/ha', 'The two PINs did not match.')
+      setFixedPin(pinNew)
+      // Everyone else logs in again with the new PIN; this session stays.
+      const mine = cookieToken(req)
+      for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t)
+      return redirect(res, '/ha', 'PIN saved. Use it to log in to the web interface from now on.')
+    }
+    if (path === '/ha/save' && post) {
+      if (!pinIsFixed()) return redirect(res, '/ha', 'Set a fixed PIN first.')
+      const f = await readForm(req, 8192)
+      const cfExpires = f.get('cfExpires') || null
+      if (cfExpires && !/^\d{4}-\d\d-\d\d$/.test(cfExpires)) return redirect(res, '/ha', 'The expiry date is not a date.')
+      try {
+        homeAssistant.mod.writeConfig({
+          enabled: f.get('enabled') === '1',
+          url: (f.get('url') || '').trim(),
+          username: (f.get('username') || '').trim(),
+          password: f.get('password') === KEPT ? undefined : f.get('password') || undefined,
+          cfId: (f.get('cfId') || '').trim(),
+          cfSecret: f.get('cfSecret') === KEPT ? undefined : f.get('cfSecret') || undefined,
+          cfExpires,
+          labels: [1, 2, 3].map(i => f.get(`label${i}`) || ''),
+        })
+      } catch (err) {
+        return redirect(res, '/ha', String(err.message || err))
+      }
+      homeAssistant.service.reload()
+      return redirect(res, '/ha', 'Saved. Connecting… reload this page in a few seconds to see if it worked.')
+    }
     if (path === '/logs' && !post) return send(res, 200, await logsPage(url))
     if (path === '/diag' && !post) return send(res, 200, await diagPage())
     if (path === '/power') {
@@ -1142,8 +1235,12 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
   const setNetRules = n => {
     netRules = n
   }
+  // { mod: require('./s660-ha'), service: createHomeAssistant(), gate: createGate() }, from s660-api.js
+  const setHomeAssistant = h => {
+    homeAssistant = h
+  }
 
-  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
+  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules, setHomeAssistant }
 }
 
 module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
@@ -1153,6 +1250,16 @@ module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, r
 if (require.main === module) {
   const cmd = process.argv[2]
   if (cmd === 'clear-pin') {
+    // Home Assistant needs the fixed PIN (its shortcuts' fallback unlock): refuse rather than quietly weaken it.
+    let haOn = false
+    try {
+      haOn = require('./s660-ha').readConfig().enabled
+    } catch {}
+    if (haOn) {
+      console.error('Home Assistant is set up, and it needs a fixed PIN. Set a new one with: s660-web pin')
+      console.error('(To go back to a single-use PIN, first untick "Connect to Home Assistant" on the web page.)')
+      process.exit(1)
+    }
     clearFixedPin()
     console.log('Fixed PIN removed: the web interface is back to a single-use PIN shown on the screen.')
   } else if (cmd === 'set-pin') {

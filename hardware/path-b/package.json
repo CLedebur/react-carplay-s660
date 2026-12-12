@@ -1,0 +1,15 @@
+{
+  "name": "s660-kiosk-server",
+  "private": true,
+  "description": "The kiosk server files copied to ~/carplay-kiosk on the Pi (BUILD_NOTES §33, §48). Only s660-ha.js needs a package.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mqtt": "5.17.0"
+  }
+}

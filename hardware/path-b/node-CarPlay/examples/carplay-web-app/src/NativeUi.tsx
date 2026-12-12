@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import './native.css'
-import { FocusId, HoldAction, Panel, PIN_LENGTH, PinEntry, SETTINGS_TABS, tabsOf, UiState } from './nav'
+import { FocusId, haHold, HaShortcut, HoldAction, Panel, PIN_LENGTH, PinEntry, SETTINGS_TABS, tabsOf, UiState } from './nav'
 import { CycleKey, logicalWidth, OUTPUT_HEIGHT, OUTPUT_WIDTH, Settings as SettingsValues, toFahrenheit } from './settings'
 import { VehicleData } from './vehicle'
 import { VehiclePage } from './VehicleTabs'
@@ -8,7 +8,8 @@ import { vehicleDemo } from './useVehicle'
 import { initialGearPopup, stepGearPopup } from './gearPopup'
 import { initialVsaPopup, stepVsaPopup } from './vsaPopup'
 import { ACCENTS, accentOf, accentStyle } from './accent'
-import { NetBusy, PinNotice, PowerNotice } from './useHeadUnit'
+import { HA_HOLD_MS, NetBusy, PinNotice, PowerNotice } from './useHeadUnit'
+import { HaNotice, HaResult, HaState } from './useHomeAssistant'
 import { NetRules } from './useNetRules'
 import { NetworkInfo } from './useNetwork'
 import { WebAdminState } from './useWebAdmin'
@@ -37,12 +38,20 @@ export interface NativeUiProps {
   power: PowerNotice | null
   lastKey: string | null
   streamLabel: string
+  ha: HaState
+  haNotice: HaNotice | null
 }
 
 const Icon = ({ children, className = '' }: { children: ReactNode; className?: string }) => (
   <svg className={`ico ${className}`} viewBox="0 0 24 24">
     {children}
   </svg>
+)
+const LockIcon = () => (
+  <Icon className="lock">
+    <rect x="5" y="11" width="14" height="10" />
+    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+  </Icon>
 )
 const CarIcon = () => (
   <Icon>
@@ -343,8 +352,8 @@ const PIN_TITLE: Record<Exclude<PinEntry['stage'], 'busy'>, string> = {
 const PinPad = ({ pin }: { pin: PinEntry }) => (
   <div className="content tabbed">
     <div className="card opts pinpad">
-      <h3>Web interface PIN · turn to pick · push to take · BACK to undo</h3>
-      <div className="pintitle">{pin.stage === 'busy' ? 'Checking…' : PIN_TITLE[pin.stage]}</div>
+      <h3>{pin.purpose === 'ha' ? 'Home Assistant' : 'Web interface PIN'} · turn to pick · push to take · BACK to undo</h3>
+      <div className="pintitle">{pin.stage === 'busy' ? 'Checking…' : pin.purpose === 'ha' ? 'Enter your PIN to unlock the shortcuts' : PIN_TITLE[pin.stage]}</div>
       <div className="pinboxes">
         {Array.from({ length: PIN_LENGTH }, (_, i) => (
           <span key={i} className={`pinbox${i === pin.entered.length && pin.stage !== 'busy' ? ' cur' : ''}`}>
@@ -600,12 +609,55 @@ const ReloadNote = ({ pending }: { pending: boolean }) =>
     <div className="note dim">Hand drive, frame rate, Wi-Fi band and CarPlay width apply after Reload CarPlay (Power tab).</div>
   )
 
-const Switcher = ({ focus, glassAspect }: { focus: FocusId; glassAspect: number }) => (
+const HA_RESULT: Record<HaResult, string> = {
+  sending: 'Sending…',
+  sent: 'Sent ✓',
+  refused: 'Home Assistant said no',
+  'no-ack': "HA didn't confirm",
+  offline: 'No connection · not sent',
+  locked: 'Locked · not sent',
+  failed: 'Failed · not sent',
+}
+
+// What the small line under a shortcut says: the result of the last hold, why it is locked, or how to use it.
+const haLine = (ha: HaState, n: HaShortcut, notice: HaNotice | null): { text: string; tone: string } => {
+  if (notice && notice.n === n) return { text: HA_RESULT[notice.result], tone: notice.result === 'sent' ? 'ok' : notice.result === 'sending' ? '' : 'bad' }
+  const g = ha.gate
+  if (!g) return { text: '', tone: '' }
+  if (!ha.connected) return { text: 'Not connected', tone: 'bad' }
+  if (g.unlocked) return { text: 'hold 3 s', tone: '' }
+  const why = !g.engine ? 'Engine off' : g.probing ? 'Looking for phone…' : 'Phone not found'
+  return { text: g.pinAvailable ? `${why} · push for PIN` : why, tone: 'bad' }
+}
+
+// The Home Assistant row, above the panels and in smaller text. The button fills left to right while held, like
+// Reload CarPlay (3 s here).
+const HaRow = ({ focus, ha, holding, notice }: { focus: FocusId; ha: HaState; holding: HoldAction | null; notice: HaNotice | null }) => (
+  <div className="bar3" style={{ ['--hold' as string]: `${HA_HOLD_MS / 1000}s` }}>
+    {([1, 2, 3] as HaShortcut[]).map(n => {
+      const line = haLine(ha, n, notice)
+      const locked = !ha.gate?.unlocked
+      return (
+        <div key={n} className={`btn f${focusClass(focus, `sw:${haHold(n)}`)}${holding === haHold(n) ? ' holding' : ''}${locked ? ' locked' : ''}`}>
+          <i className="fill" />
+          <span>
+            {locked && <LockIcon />}
+            {ha.labels[n - 1] || `Shortcut ${n}`}
+          </span>
+          <small className={line.tone}>{line.text}</small>
+        </div>
+      )
+    })}
+  </div>
+)
+
+const Switcher = ({ focus, glassAspect, ha, holding, haNotice }: { focus: FocusId; glassAspect: number; ha: HaState; holding: HoldAction | null; haNotice: HaNotice | null }) => (
   <>
     <div className="nui-dim" />
     <div className="nui">
      <Fit glassAspect={glassAspect}>
       <div className="cap">Panels · turn knob · press to open · BACK to close</div>
+      {ha.configured && <HaRow focus={focus} ha={ha} holding={holding} notice={haNotice} />}
       <div className="bar2">
         <div className={`opt f${focusClass(focus, 'sw:carplay')}`}>
           <CarIcon />
@@ -683,7 +735,7 @@ const useVsaPopup = (vehicle: VehicleData | null, seconds: number) => {
 }
 
 export const NativeUi = (props: NativeUiProps) => {
-  const { ui, streaming, phone, settings, reloadPending, dongle, linkStatus, stats, vehicle, network, web, netRules, pinNotice, netBusy, holding, power, lastKey, streamLabel } = props
+  const { ui, streaming, phone, settings, reloadPending, dongle, linkStatus, stats, vehicle, network, web, netRules, pinNotice, netBusy, holding, power, lastKey, streamLabel, ha, haNotice } = props
   const held = settings.carplayEnabled && netRules.hold.active
   const clock = useClock(settings.clock)
   const popGear = useGearPopup(vehicle, settings.gearPopup)
@@ -755,7 +807,18 @@ export const NativeUi = (props: NativeUiProps) => {
           </div>
         </div>
       )}
-      {ui.switcher && <Switcher focus={ui.focus} glassAspect={g} />}
+      {ui.switcher && <Switcher focus={ui.focus} glassAspect={g} ha={ha} holding={holding} haNotice={haNotice} />}
+      {ui.pin?.purpose === 'ha' && (
+        // Drawn over everything, CarPlay included: a locked shortcut can be pushed from any page.
+        <>
+          <div className="nui-dim" />
+          <div className="nui">
+            <Fit glassAspect={g}>
+              <PinPad pin={ui.pin} />
+            </Fit>
+          </div>
+        </>
+      )}
       {(popGear !== null || popVsa !== null) && (
         <div className="nui">
           <Fit glassAspect={g}>

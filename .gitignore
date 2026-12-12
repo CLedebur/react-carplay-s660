@@ -33,3 +33,7 @@ pdb-circuit/firmware/s660_pdb.hex
 
 # upload bundles made by hand from the tracked Gerbers
 hardware/**/fab/**/*.zip
+
+# python caches
+__pycache__/
+.pytest_cache/

@@ -107,8 +107,10 @@ The stack (BUILD_NOTES §8.5; the retired/shelved alternatives are §32 and §27
   Settings > Display). Settings live in `/persist/ui/settings.json` behind a localhost API.
 - **Kiosk server files:** `serve-build.js` requires `s660-api.js`, which requires `web-admin.js` and
   (optionally) `s660-can.js`, the CAN service behind `/api/vehicle`, `s660-drives.js`, the web interface's
-  drive history, and `s660-netrules.js`, the per-network rules and WireGuard (BUILD_NOTES §46). Copy **all six**
-  into `~/carplay-kiosk/` on every deploy. A missing `web-admin.js` crash-loops
+  drive history, `s660-netrules.js`, the per-network rules and WireGuard (BUILD_NOTES §46), and `s660-ha.js`,
+  Home Assistant (§48). Copy **all seven**, plus `package.json` and `package-lock.json`, into `~/carplay-kiosk/` on
+  every deploy, and run `npm ci --omit=dev` there (`s660-ha.js` needs the `mqtt` package; this is the kiosk's only
+  npm dependency). A missing `web-admin.js` crash-loops
   the kiosk; a missing `s660-can.js` only leaves the Vehicle panel saying "no data". The web
   interface (port 8080) is off at every boot, except on a Wi-Fi network marked "Always enable web server"; `s660-web`
   over SSH switches it on and prints the address and PIN (BUILD_NOTES §45). The login PIN is single use and shown
@@ -116,6 +118,12 @@ The stack (BUILD_NOTES §8.5; the retired/shelved alternatives are §32 and §27
   Per Wi-Fi network, "Stop CarPlay while connected to this network" holds CarPlay off while the handbrake is on
   (never saved: the same off as the setting, ending by itself). One WireGuard profile (NetworkManager) can be
   chosen; it connects on the phone's Bluetooth tethering (§46), never on a network marked "Do not connect to VPN".
+- **Home Assistant** (BUILD_NOTES §48): **MQTT only, the car holds no HA token** (HA tokens cannot be scoped, and
+  statistics import needs admin). MQTT over `wss://` through Cloudflare Tunnel with an Access service token, no VPN.
+  Three shortcuts above the switcher's panels, held 3 s, unlocked by engine running **and** the phone (a tethering
+  probe when the switcher opens; wireless CarPlay does not count), or by the fixed PIN, which HA setup requires.
+  Commands are QoS 0 and never queued. Missed history is rebuilt from the drive summaries (`hourly`) and imported by
+  the integration in `hardware/ha/` as `s660:*` external statistics. Set up only on the web interface.
 - **Networking:** Wi-Fi first; the phone's Bluetooth tethering is the fallback (`s660-uplink`). An idle
   iPhone Wi-Fi hotspot disappears from scans after a few minutes, so do not plan on it. Saved networks and
   the Bluetooth bond live on `/persist` (bind mounts).

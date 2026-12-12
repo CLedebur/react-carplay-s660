@@ -5,8 +5,21 @@ import { ACCENT_IDS, AccentId } from './accent'
 // Navigation of the native head-unit UI. Pure, so the knob behaviour is unit-tested without React.
 export type Panel = 'carplay' | 'vehicle' | 'settings'
 export type PowerAction = 'restart' | 'shutdown'
+// Home Assistant shortcuts (hardware/path-b/s660-ha.js, BUILD_NOTES §48): a row of three above the switcher's panels.
+export type HaShortcut = 1 | 2 | 3
+export type HaHold = 'ha1' | 'ha2' | 'ha3'
 // Buttons that need the knob held down, so a stray press cannot do them.
-export type HoldAction = PowerAction | 'reload'
+export type HoldAction = PowerAction | 'reload' | HaHold
+export const haHold = (n: HaShortcut): HaHold => `ha${n}` as HaHold
+export const haShortcutOf = (a: HoldAction): HaShortcut | null => (a === 'ha1' ? 1 : a === 'ha2' ? 2 : a === 'ha3' ? 3 : null)
+
+// What the switcher needs to know about Home Assistant. The server decides the lock; this only mirrors it.
+export interface HaView {
+  shown: boolean // set up on the web interface: the row is there
+  unlocked: boolean // engine + phone, or the PIN
+  pinAvailable: boolean // a fixed PIN is set and not blocked after too many wrong tries
+}
+export const HA_HIDDEN: HaView = { shown: false, unlocked: false, pinAvailable: false }
 
 export type SettingsTab = 'status' | 'options' | 'carplay' | 'network' | 'display' | 'power'
 export type VehicleTab = 'drive' | 'engine' | 'tuning' | 'dynamics' | 'body' | 'battery' | 'diag'
@@ -21,6 +34,7 @@ export type FocusId =
   | 'sw:carplay'
   | 'sw:vehicle'
   | 'sw:settings'
+  | `sw:${HaHold}`
   | `tab:${TabId}`
   | `opt:${CycleKey}`
   | 'netConnect'
@@ -67,14 +81,18 @@ export interface UiState {
   tab: { settings: SettingsTab; vehicle: VehicleTab } // the tab each panel shows
   pattern: boolean // the full-screen aspect test pattern is up: the knob adjusts the ratio
   fine: boolean // ...in small steps
-  pin: PinEntry | null // the knob's PIN entry is up (Settings > Options > Web interface PIN)
+  pin: PinEntry | null // the knob's PIN entry is up (Settings > Options > Web interface PIN, or a locked HA shortcut)
 }
 
 // Six digits with the knob: turning picks the digit under the cursor, a push takes it and moves on, Back takes the
 // last one back (or, with none, leaves). A fixed PIN must be entered first ('current') before a new one is asked
 // for twice; with none set yet the entry starts at 'new'. 'busy' waits on the unit's answer.
 export const PIN_LENGTH = 6
+// purpose 'ha': the same entry unlocks the Home Assistant shortcuts (only the 'current' stage); it is drawn over
+// everything, CarPlay included, and leaving it goes back to the switcher on that shortcut.
 export interface PinEntry {
+  purpose: 'web' | 'ha'
+  shortcut: HaShortcut | null // purpose 'ha': the shortcut that was pushed
   stage: 'current' | 'new' | 'confirm' | 'busy'
   entered: string
   digit: number // the digit under the cursor
@@ -82,7 +100,16 @@ export interface PinEntry {
   next: string // the new PIN, while it is asked for again
   error: string | null
 }
-export const startPin = (fixed: boolean): PinEntry => ({ stage: fixed ? 'current' : 'new', entered: '', digit: 0, current: '', next: '', error: null })
+export const startPin = (fixed: boolean): PinEntry => ({ purpose: 'web', shortcut: null, stage: fixed ? 'current' : 'new', entered: '', digit: 0, current: '', next: '', error: null })
+export const startHaPin = (n: HaShortcut): PinEntry => ({ ...startPin(true), purpose: 'ha', shortcut: n })
+
+// The unit's answer to an HA unlock: back to the switcher on that shortcut, now unlocked; or try again.
+export const haPinChecked = (ui: UiState, error: string | null): UiState => {
+  if (!ui.pin || ui.pin.purpose !== 'ha') return ui
+  const n = ui.pin.shortcut ?? 1
+  if (error === null) return { ...ui, pin: null, switcher: true, focus: `sw:${haHold(n)}` }
+  return { ...ui, pin: { ...startHaPin(n), error } }
+}
 
 // The unit's answer to a 'current' check.
 export const pinChecked = (ui: UiState, ok: boolean): UiState =>
@@ -118,7 +145,7 @@ export const closeSwitcher = (ui: UiState): UiState => ({ ...ui, switcher: false
 // CarPlay owns the panel only when its video is up, on its panel, with no switcher over it.
 // Before the phone connects the CarPlay panel is the native "waiting for your phone" page.
 export const isCarplayView = (ui: UiState, streaming: boolean): boolean =>
-  ui.panel === 'carplay' && streaming && !ui.switcher
+  ui.panel === 'carplay' && streaming && !ui.switcher && !ui.pin
 
 // The tab being shown on a panel without tabs is none.
 export const currentTab = (ui: UiState): Tab<TabId> | null =>
@@ -130,8 +157,10 @@ export const inTab = (ui: UiState): boolean => !!currentTab(ui)?.items.includes(
 // Knob order, one level at a time: the three rail items; push opens a panel and moves to its tab bar,
 // where the knob walks only the tabs (each one shows as the knob lands on it); push on a tab with
 // controls loops over just those. Back climbs one level.
-export const focusRing = (ui: UiState): FocusId[] => {
-  if (ui.switcher) return ['sw:carplay', 'sw:vehicle', 'sw:settings']
+// In the switcher the HA row comes first: the focus opens on the current panel (CarPlay by default), so turning
+// the knob anticlockwise goes up into the row (Shortcut 3, then 2, then 1).
+export const focusRing = (ui: UiState, ha: HaView = HA_HIDDEN): FocusId[] => {
+  if (ui.switcher) return [...(ha.shown ? (['sw:ha1', 'sw:ha2', 'sw:ha3'] as FocusId[]) : []), 'sw:carplay', 'sw:vehicle', 'sw:settings']
   if (ui.focus === 'pane') return ['pane']
   if (ui.focus.startsWith('acc:')) return ACCENT_IDS.map((id): FocusId => `acc:${id}`)
   if (inTab(ui)) return currentTab(ui)!.items
@@ -145,8 +174,8 @@ const withTab = (ui: UiState, focus: FocusId): UiState => {
   return { ...ui, focus, tab: ui.panel === 'settings' ? { ...ui.tab, settings: id as SettingsTab } : { ...ui.tab, vehicle: id as VehicleTab } }
 }
 
-const step = (ui: UiState, dir: 1 | -1): UiState => {
-  const ring = focusRing(ui)
+const step = (ui: UiState, dir: 1 | -1, ha: HaView = HA_HIDDEN): UiState => {
+  const ring = focusRing(ui, ha)
   const at = Math.max(0, ring.indexOf(ui.focus))
   return withTab(ui, ring[(at + dir + ring.length) % ring.length])
 }
@@ -163,6 +192,8 @@ export interface NativeResult {
   openPin?: boolean
   // The current PIN was entered: the caller asks the unit, then calls pinChecked().
   pinCheck?: string
+  // A locked HA shortcut's PIN was entered: the caller asks the unit, then calls haPinChecked().
+  haUnlock?: string
   // The new PIN was entered twice: the caller saves it, then calls pinSaved().
   pinSave?: { current: string; next: string }
   // The knob was pressed on "connect through the phone": the caller brings that link up.
@@ -191,10 +222,13 @@ const pinKey = (ui: UiState, p: PinEntry, control: Control): NativeResult => {
     case 'knobCcw':
       return { ui: set({ digit: (p.digit + 9) % 10 }) }
     case 'back':
-      return { ui: p.entered ? set({ entered: p.entered.slice(0, -1), digit: 0 }) : { ...ui, pin: null, focus: 'webPin' } }
+      if (p.entered) return { ui: set({ entered: p.entered.slice(0, -1), digit: 0 }) }
+      if (p.purpose === 'ha') return { ui: { ...ui, pin: null, switcher: true, focus: `sw:${haHold(p.shortcut ?? 1)}` } }
+      return { ui: { ...ui, pin: null, focus: 'webPin' } }
     case 'knobPush': {
       const entered = p.entered + p.digit
       if (entered.length < PIN_LENGTH) return { ui: set({ entered, digit: 0, error: null }) }
+      if (p.purpose === 'ha') return { ui: set({ stage: 'busy', entered: '', digit: 0 }), haUnlock: entered }
       if (p.stage === 'current') return { ui: set({ stage: 'busy', entered: '', digit: 0, current: entered }), pinCheck: entered }
       if (p.stage === 'new') return { ui: set({ stage: 'confirm', entered: '', digit: 0, next: entered, error: null }) }
       if (entered !== p.next) return { ui: set({ stage: 'new', entered: '', digit: 0, next: '', error: 'The two did not match. Enter the new PIN again.' }) }
@@ -205,7 +239,7 @@ const pinKey = (ui: UiState, p: PinEntry, control: Control): NativeResult => {
   }
 }
 
-export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'carnivalYellow2'): NativeResult => {
+export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'carnivalYellow2', ha: HaView = HA_HIDDEN): NativeResult => {
   if (ui.pin && !ui.switcher) return pinKey(ui, ui.pin, control)
   if (ui.pattern) {
     switch (control) {
@@ -250,9 +284,9 @@ export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'car
   }
   switch (control) {
     case 'knobCw':
-      return { ui: step(ui, 1) }
+      return { ui: step(ui, 1, ha) }
     case 'knobCcw':
-      return { ui: step(ui, -1) }
+      return { ui: step(ui, -1, ha) }
     case 'back':
       if (ui.switcher) return { ui: closeSwitcher(ui) }
       if (inTab(ui)) return { ui: { ...ui, focus: `tab:${currentTab(ui)!.id}` } } // out of the tab, onto its title
@@ -261,6 +295,13 @@ export const nativeKey = (ui: UiState, control: Control, accent: AccentId = 'car
     case 'knobPush': {
       const f = ui.focus
       if (f === 'reload' || f === 'restart' || f === 'shutdown') return { ui, hold: f }
+      if (f === 'sw:ha1' || f === 'sw:ha2' || f === 'sw:ha3') {
+        const n = Number(f.slice(5)) as HaShortcut
+        if (!ha.shown) return { ui }
+        if (ha.unlocked) return { ui, hold: haHold(n) }
+        // Locked: the PIN unlocks it, if there is one to use (the button says why not, otherwise).
+        return ha.pinAvailable ? { ui: { ...ui, switcher: false, pin: startHaPin(n) } } : { ui }
+      }
       if (f === 'netConnect') return { ui, connect: 'bluetooth' }
       if (f === 'webAdmin') return { ui, toggleWeb: true }
       if (f === 'webPin') return { ui, openPin: true }

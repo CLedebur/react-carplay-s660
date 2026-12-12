@@ -132,7 +132,7 @@
 .nui .optrow .st { flex: none; font-size: 22px; min-width: 56px; text-align: right; }
 .nui .btn { border: 3px solid #fff; font-size: 24px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 12px; position: relative; overflow: hidden; }
 .nui .btn .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--bad); z-index: 0; transition: width 0.15s; }
-.nui .btn.holding .fill { width: 100%; transition: width 1.5s linear; } /* keep in step with POWER_HOLD_MS */
+.nui .btn.holding .fill { width: 100%; transition: width var(--hold, 1.5s) linear; } /* --hold: POWER_HOLD_MS, or HA_HOLD_MS on the HA row */
 .nui .btn > * { position: relative; z-index: 1; }
 .nui .btn small { font-size: 16px; font-weight: 700; opacity: 0.85; }
 .nui .btn svg { width: 28px; height: 28px; }
@@ -143,6 +143,16 @@
 .nui .opt:last-child { border-right: 0; }
 .nui .opt svg { width: 56px; height: 56px; }
 .nui .opt.disabled { color: #777; }
+/* Home Assistant shortcuts (BUILD_NOTES §48): a row of three above the panels, smaller text */
+.nui .bar3 { position: absolute; left: 0; right: 0; bottom: 168px; height: 92px; background: #000; border-top: 3px solid #fff; display: grid; grid-template-columns: repeat(3, 1fr); }
+.nui .bar3 .btn { border: 0; border-right: 2px solid var(--line); flex-direction: column; gap: 2px; font-size: 21px; }
+.nui .bar3 .btn:last-child { border-right: 0; }
+.nui .bar3 .btn small { font-size: 15px; }
+.nui .bar3 .btn small.ok { color: var(--ok); opacity: 1; }
+.nui .bar3 .btn small.bad { color: var(--warn); opacity: 1; }
+.nui .bar3 .btn.locked > span { color: #bbb; }
+.nui .bar3 .btn > span { display: flex; align-items: center; gap: 8px; }
+.nui .bar3 .btn svg.lock { width: 20px; height: 20px; }
 .nui .opt small { font-size: 16px; font-weight: 700; }
 .nui .cap { position: absolute; left: 0; right: 0; bottom: 176px; text-align: center; font-size: 18px; font-weight: 700; color: var(--dim); }
 
