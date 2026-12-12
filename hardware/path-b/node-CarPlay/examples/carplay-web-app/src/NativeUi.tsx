@@ -227,6 +227,7 @@ const OPTIONS: { [K in CycleKey]: { label: string; check?: boolean; show?: (v: S
   autoRunCarplay: { label: 'Automatically run CarPlay when the car starts', check: true },
   knobSensitivity: { label: 'Knob sensitivity', show: v => (v === 'normal' ? 'Normal' : 'Low · 2 clicks a step') },
   units: { label: 'Temperature units', show: v => (v === 'c' ? '°C' : '°F') },
+  distanceUnits: { label: 'Speed and distance', show: v => (v === 'mi' ? 'mph · miles' : 'km/h · km') },
   clock: { label: 'Clock', show: v => (v === '24h' ? '24-hour' : '12-hour') },
   handDrive: { label: 'Hand drive (CarPlay sidebar side)', show: v => (v === 'rhd' ? 'Right' : 'Left') },
   fps: { label: 'Video frame rate', show: v => `${v} fps` },

@@ -1,5 +1,5 @@
 import { ReactNode, useRef } from 'react'
-import { Settings, toFahrenheit } from './settings'
+import { distanceUnit, Settings, speedUnit, toDistance, toFahrenheit } from './settings'
 import { batteryState, emptyVehicle, gDot, HEADLIGHTS, RUNNING_RPM, STOPPED_V, VehicleData, WIPERS } from './vehicle'
 import { VehicleTab } from './nav'
 
@@ -73,12 +73,12 @@ const Line = ({ label, value, unit, bar }: { label: string; value: string; unit:
 
 const rpmTicks = Array.from({ length: 9 }, (_, i) => ({ at: i * 1000, label: String(i) }))
 
-const Drive = ({ d }: { d: VehicleData }) => {
+const Drive = ({ d, dist }: { d: VehicleData; dist: Settings['distanceUnits'] }) => {
   const gear = d.reverse ? 'R' : d.gear === null ? '–' : String(d.gear)
   return (
     <div className="vgrid drive">
       <Card title="Speed">
-        <Big value={num(d.speedKmh)} unit="km/h" size="huge" />
+        <Big value={num(d.speedKmh === null ? null : toDistance(d.speedKmh, dist))} unit={speedUnit(dist)} size="huge" />
       </Card>
       <Card title="Gear (estimated)">
         <Big value={gear} size="huge" />
@@ -231,8 +231,9 @@ const Wheel = ({ deg }: { deg: number | null }) => (
 
 const side = (v: number | null, neg: string, pos: string) => (v === null || Math.abs(v) < 0.5 ? '' : v < 0 ? neg : pos)
 
-const Dynamics = ({ d }: { d: VehicleData }) => {
-  const w = d.wheelKmh
+const Dynamics = ({ d, dist }: { d: VehicleData; dist: Settings['distanceUnits'] }) => {
+  const k = d.wheelKmh
+  const w = k && { fl: toDistance(k.fl, dist), fr: toDistance(k.fr, dist), rl: toDistance(k.rl, dist), rr: toDistance(k.rr, dist) }
   const lat = d.latG
   const long = d.longG
   return (
@@ -245,7 +246,7 @@ const Dynamics = ({ d }: { d: VehicleData }) => {
           <span>{long === null ? '--' : `${Math.abs(long).toFixed(2)} ${long > 0.02 ? 'ACCEL' : long < -0.02 ? 'BRAKE' : ''}`}</span>
         </div>
       </Card>
-      <Card title="Wheel speed (km/h)">
+      <Card title={`Wheel speed (${speedUnit(dist)})`}>
         <div className="wgrid">
           <WheelBox label="FL" v={w?.fl ?? null} />
           <WheelBox label="FR" v={w?.fr ?? null} />
@@ -311,7 +312,7 @@ const Chip = ({ label, state, on = false, warn = false, wide = false }: { label:
 
 const yn = (v: boolean | null, yes: string, no: string) => (v === null ? '--' : v ? yes : no)
 
-const Body = ({ d, units }: { d: VehicleData; units: Settings['units'] }) => {
+const Body = ({ d, units, dist }: { d: VehicleData; units: Settings['units']; dist: Settings['distanceUnits'] }) => {
   const f = units === 'f'
   const out = d.outsideC === null ? '--' : `${(f ? toFahrenheit(d.outsideC) : d.outsideC).toFixed(0)} ${f ? '°F' : '°C'}`
   return (
@@ -332,7 +333,7 @@ const Body = ({ d, units }: { d: VehicleData; units: Settings['units'] }) => {
       <Chip label="Driver belt" state={yn(d.belts?.driver ?? null, 'BUCKLED', 'UNBUCKLED')} warn={d.belts?.driver === false} />
       <Chip label="Passenger belt" state={yn(d.belts?.passenger ?? null, 'BUCKLED', 'UNBUCKLED')} warn={false} />
       <Chip label="Outside" state={out} />
-      <Chip label="Odometer" state={d.odometerKm === null ? '--' : `${d.odometerKm.toLocaleString('en')} km`} />
+      <Chip label="Odometer" state={d.odometerKm === null ? '--' : `${Math.round(toDistance(d.odometerKm, dist)).toLocaleString('en')} ${distanceUnit(dist)}`} />
     </div>
   )
 }
@@ -439,11 +440,11 @@ export const VehiclePage = ({ tab, data, settings, demo }: { tab: VehicleTab; da
   const d = live ? data! : emptyVehicle
   return (
     <div key={tab} className={`content tabbed vehicle${live ? '' : ' nodata'}`}>
-      {tab === 'drive' && <Drive d={d} />}
+      {tab === 'drive' && <Drive d={d} dist={settings.distanceUnits} />}
       {tab === 'engine' && <Engine d={d} units={settings.units} />}
       {tab === 'tuning' && <Tuning d={d} units={settings.units} />}
-      {tab === 'dynamics' && <Dynamics d={d} />}
-      {tab === 'body' && <Body d={d} units={settings.units} />}
+      {tab === 'dynamics' && <Dynamics d={d} dist={settings.distanceUnits} />}
+      {tab === 'body' && <Body d={d} units={settings.units} dist={settings.distanceUnits} />}
       {tab === 'battery' && <Battery d={d} />}
       {tab === 'diag' && <Diag d={d} />}
       {!live && (

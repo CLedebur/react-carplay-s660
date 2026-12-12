@@ -7,6 +7,7 @@ export interface Settings {
   carplayEnabled: boolean // off = the dongle is never started, so the phone cannot connect (testing in the garage)
   autoRunCarplay: boolean // show CarPlay full screen as soon as the phone connects
   units: 'c' | 'f' // temperatures
+  distanceUnits: 'km' | 'mi' // speeds and distances: km and km/h, or miles and mph (British cars)
   clock: '24h' | '12h'
   handDrive: 'rhd' | 'lhd' // which side the CarPlay sidebar is on
   fps: 30 | 60 // video frame rate
@@ -30,6 +31,7 @@ export const defaultSettings: Settings = {
   carplayEnabled: true,
   autoRunCarplay: true,
   units: 'c',
+  distanceUnits: 'km',
   clock: '24h',
   handDrive: 'rhd',
   fps: 30,
@@ -50,6 +52,7 @@ const CYCLES: { [K in CycleKey]: readonly Settings[K][] } = {
   carplayEnabled: [true, false],
   autoRunCarplay: [true, false],
   units: ['c', 'f'],
+  distanceUnits: ['km', 'mi'],
   clock: ['24h', '12h'],
   handDrive: ['rhd', 'lhd'],
   fps: [30, 60],
@@ -77,6 +80,11 @@ export const reloadPending = (now: Settings, started: StartSettings | null): boo
   started !== null && RELOAD_KEYS.some(k => now[k as keyof StartSettings] !== started[k as keyof StartSettings])
 
 export const toFahrenheit = (c: number): number => (c * 9) / 5 + 32
+// Speeds and distances: the car reports km and km/h; a British owner sees miles and mph.
+export const KM_PER_MILE = 1.609344
+export const toDistance = (km: number, unit: Settings['distanceUnits']): number => (unit === 'mi' ? km / KM_PER_MILE : km)
+export const speedUnit = (unit: Settings['distanceUnits']): string => (unit === 'mi' ? 'mph' : 'km/h')
+export const distanceUnit = (unit: Settings['distanceUnits']): string => (unit === 'mi' ? 'mi' : 'km')
 
 // The native UI's drawing aspect is a range, not a list: keep in step with s660-api.js.
 export const GLASS_ASPECT = { min: 1500, max: 2400, coarse: 20, fine: 5 } as const

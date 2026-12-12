@@ -60,6 +60,7 @@ const LABELS = {
   carplayEnabled: 'CarPlay (off: the phone cannot connect)',
   autoRunCarplay: 'Automatically run CarPlay when the car starts',
   units: 'Temperature units',
+  distanceUnits: 'Speed and distance',
   clock: 'Clock',
   handDrive: 'Hand drive (CarPlay sidebar side)',
   fps: 'Video frame rate',
@@ -78,7 +79,7 @@ const WIFI_RULE_LABELS = {
   webServer: ['Always enable web server while connected to this network', 'on port 8080, no idle time-out'],
   noVpn: ['Do not connect to VPN while on this network', 'so the unit never tunnels back into the network it is on'],
 }
-const VALUE_LABELS = { normal: 'Normal', low: 'Low (two clicks make one step)', true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
+const VALUE_LABELS = { km: 'km/h and km', mi: 'mph and miles', normal: 'Normal', low: 'Low (two clicks make one step)', true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
   admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow 2', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
   mysticNight: 'Premium Mystic Night Pearl', beachBlue: 'Premium Beach Blue Pearl', velvetMaroon: 'Velvet Maroon Metallic',
   hidaIvory: 'Hida Maria Ivory Pearl', nightHawkBlack: 'Night Hawk Black Pearl', britishGreen: 'British Green Pearl',
@@ -224,13 +225,13 @@ window.s660LoadConf=function(input){
 // unit's own Vehicle panel (carplay-web-app/src/VehicleTabs.tsx); a value the car is not sending shows "--".
 const VEHICLE_JS = `
 (function(){
-  var F=window.S660_UNITS==='f';
+  var F=window.S660_UNITS==='f',MI=window.S660_DIST==='mi',K=MI?1/1.609344:1,SU=MI?' mph':' km/h',DU=MI?' mi':' km';
   function n(v,d){return v===null||v===undefined?'--':(+v).toFixed(d)}
   function t(v){return v===null||v===undefined?'--':Math.round(F?v*9/5+32:v)+(F?' °F':' °C')}
   function yn(v,a,b){return v===null||v===undefined?'--':v?a:b}
   var LIGHTS=['Off','Parking','Low beam','High beam'],WIPERS=['Off','Interval','Low','High'];
   var V={
-    speed:function(d){return n(d.speedKmh,0)+' km/h'},rpm:function(d){return n(d.rpm,0)+' rpm'},gear:function(d){return d.gear===null?'--':d.gear},
+    speed:function(d){return d.speedKmh===null||d.speedKmh===undefined?'--':n(d.speedKmh*K,0)+SU},rpm:function(d){return n(d.rpm,0)+' rpm'},gear:function(d){return d.gear===null?'--':d.gear},
     throttle:function(d){return n(d.throttlePct,0)+' %'},brake:function(d){return n(d.brakeMpa,1)+' MPa'},boost:function(d){return n(d.boostBar,2)+' bar'},
     clutch:function(d){return yn(d.clutchUp,'Up','Pressed')},brakePedal:function(d){return yn(d.brakePedal,'Pressed','Released')},
     coolant:function(d){return t(d.coolantC)},intake:function(d){return t(d.intakeC)},outside:function(d){return t(d.outsideC)},catalyst:function(d){return t(d.catalystC)},
@@ -239,12 +240,12 @@ const VEHICLE_JS = `
     plate:function(d){return n(d.throttlePlatePct,0)+' %'},battery:function(d){return n(d.batteryV,2)+' V'},
     latG:function(d){return n(d.latG,2)+' g'},longG:function(d){return n(d.longG,2)+' g'},yaw:function(d){return n(d.yawDegPerS,1)+' °/s'},
     steer:function(d){return n(d.steeringDeg,0)+' °'},
-    wheels:function(d){var w=d.wheelKmh;return w?[w.fl,w.fr,w.rl,w.rr].map(function(x){return n(x,1)}).join(' · '):'--'},
+    wheels:function(d){var w=d.wheelKmh;return w?[w.fl,w.fr,w.rl,w.rr].map(function(x){return n(x*K,1)}).join(' · '):'--'},
     vsa:function(d){var v=d.vsa;return !v?'--':v.unavailable?'UNAVAILABLE':v.abs?'ABS acting':v.active?'VSA acting':v.agile?'AHA acting':v.lamp?'Lamp on':'Ready'},
     events:function(d){var e=d.vsaEvents;return e?e.agile+' / '+e.active+' / '+e.abs:'--'},
     fuel:function(d){return n(d.fuelPct,0)+' %'+(d.fuelL===null||d.fuelL===undefined?'':' · '+n(d.fuelL,1)+' L')},
-    range:function(d){return d.rangeKm===null||d.rangeKm===undefined?'--':d.rangeKm+' km at '+n(d.rangeKmPerL,1)+' km/L'},
-    odo:function(d){return d.odometerKm===null?'--':d.odometerKm.toLocaleString()+' km'},
+    range:function(d){return d.rangeKm===null||d.rangeKm===undefined?'--':Math.round(d.rangeKm*K)+DU+' at '+(MI?n(d.rangeKmPerL*2.824809,1)+' mpg':n(d.rangeKmPerL,1)+' km/L')},
+    odo:function(d){return d.odometerKm===null?'--':Math.round(d.odometerKm*K).toLocaleString()+DU},
     lights:function(d){return d.headlights===null?'--':LIGHTS[d.headlights]},wipers:function(d){return d.wipers===null?'--':WIPERS[d.wipers]},
     indicators:function(d){var i=d.indicators;return !i?'--':i.left&&i.right?'Hazards':i.left?'Left':i.right?'Right':'Off'},
     handbrake:function(d){return yn(d.handbrake,'On','Off')},reverse:function(d){return yn(d.reverse,'Engaged','No')},
@@ -462,7 +463,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
   // ---- vehicle, live
   const VEHICLE_GROUPS = [
     ['Drive', [['Speed', 'speed'], ['Engine', 'rpm'], ['Gear (estimated)', 'gear'], ['Accelerator', 'throttle'], ['Brake pressure', 'brake'], ['Boost', 'boost'], ['Clutch', 'clutch'], ['Brake pedal', 'brakePedal']]],
-    ['Dynamics', [['Lateral G', 'latG'], ['Longitudinal G', 'longG'], ['Yaw rate', 'yaw'], ['Steering', 'steer'], ['Wheels FL · FR · RL · RR (km/h)', 'wheels'], ['VSA', 'vsa'], ['Since start: AHA / VSA / ABS', 'events']]],
+    ['Dynamics', [['Lateral G', 'latG'], ['Longitudinal G', 'longG'], ['Yaw rate', 'yaw'], ['Steering', 'steer'], ['Wheels FL · FR · RL · RR', 'wheels'], ['VSA', 'vsa'], ['Since start: AHA / VSA / ABS', 'events']]],
     ['Engine', [['Coolant', 'coolant'], ['Intake air', 'intake'], ['Catalyst', 'catalyst'], ['Battery', 'battery'], ['Timing', 'timing'], ['Fuel trim short / long', 'trims'], ['Lambda actual / commanded', 'lambda'], ['Load / absolute load', 'load'], ['Throttle plate', 'plate']]],
     ['Body', [['Fuel', 'fuel'], ['Range', 'range'], ['Odometer', 'odo'], ['Outside', 'outside'], ['Lights', 'lights'], ['Indicators', 'indicators'], ['Wipers', 'wipers'], ['Handbrake', 'handbrake'], ['Reverse', 'reverse'], ['Seat belts', 'belts']]],
     ['Warnings', [['Warning lamps', 'lamps'], ['Check-engine lamp', 'mil'], ['Fault codes stored / pending', 'codes'], ['Power steering', 'eps'], ['Brake hold', 'hold']]],
@@ -475,7 +476,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
       `<h1>Vehicle <small id="live" class="dim">Waiting…</small></h1>
 <div class="grid">${groups}<div><h2>G</h2><svg class="gdot" viewBox="0 0 180 180"><circle class="ring" cx="90" cy="90" r="80"/><circle class="ring" cx="90" cy="90" r="40"/><line class="ax" x1="10" y1="90" x2="170" y2="90" stroke="currentColor" opacity=".3"/><line x1="90" y1="10" x2="90" y2="170" stroke="currentColor" opacity=".3"/><circle id="dot" class="dot" cx="90" cy="90" r="7"/></svg><p class="dim">Rings at 0.5 g and 1 g. Up is accelerating, right is a right-hand turn.</p></div></div>
 <p class="dim">Updated every second, read-only. Engine values (timing, trims, lambda, load, battery, fault codes) need Drive recording on "Listen + engine data".</p>
-<script>window.S660_UNITS=${JSON.stringify(units)}</script><script>${VEHICLE_JS}</script>`,
+<script>window.S660_UNITS=${JSON.stringify(units)};window.S660_DIST=${JSON.stringify(readSettings().distanceUnits === 'mi' ? 'mi' : 'km')}</script><script>${VEHICLE_JS}</script>`,
       { wide: true },
     )
   }
@@ -487,8 +488,14 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
   const fmtMb = b => `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`
   const temp = (c, units) => (c === null || c === undefined ? '--' : units === 'f' ? `${Math.round((c * 9) / 5 + 32)} °F` : `${c} °C`)
   const parked = sm => sm && sm.distanceKm < 0.1
+  // Speeds and distances as Settings > Speed and distance asks: km and km/h, or miles and mph.
+  const distUnits = () => {
+    const mi = readSettings().distanceUnits === 'mi'
+    return { k: mi ? 1 / 1.609344 : 1, speed: mi ? 'mph' : 'km/h', dist: mi ? 'mi' : 'km' }
+  }
 
   const drivesPage = url => {
+    const U = distUnits()
     if (!drives) return page('Drives', '<h1>Drives</h1><p class="bad">The drive history is not installed on this unit (s660-drives.js).</p>')
     const list = drives.list()
     if (list === null) return page('Drives', '<h1>Drives</h1><p>No recordings yet. Switch on Settings → Options → Drive recording.</p>')
@@ -504,7 +511,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
           ? `<td colspan="6" class="dim">Recording now</td>`
           : !sm
             ? `<td colspan="6" class="dim">Working it out…</td>`
-            : `<td class="n">${short((sm.end - sm.start) / 1000)}</td><td class="n">${parked(sm) ? 'parked' : `${sm.distanceKm.toFixed(1)} km`}</td><td class="n">${Math.round(sm.max.speedKmh)}</td><td class="n">${sm.max.rpm}</td><td class="n">${sm.events.agile}/${sm.events.active}/${sm.events.abs}</td><td>${sm.requests && sm.requests.codes.length ? `<span class="bad">${esc(sm.requests.codes.join(', '))}</span>` : sm.requests ? 'none' : '<span class="dim">not read</span>'}</td>`
+            : `<td class="n">${short((sm.end - sm.start) / 1000)}</td><td class="n">${parked(sm) ? 'parked' : `${(sm.distanceKm * U.k).toFixed(1)} ${U.dist}`}</td><td class="n">${Math.round(sm.max.speedKmh * U.k)}</td><td class="n">${sm.max.rpm}</td><td class="n">${sm.events.agile}/${sm.events.active}/${sm.events.abs}</td><td>${sm.requests && sm.requests.codes.length ? `<span class="bad">${esc(sm.requests.codes.join(', '))}</span>` : sm.requests ? 'none' : '<span class="dim">not read</span>'}</td>`
         return `<tr><td><a href="/drives/${esc(d.name)}">${esc(d.when)}</a><br><span class="dim">${d.mode === 'engine' ? 'with engine data' : 'listen only'} · ${fmtMb(d.bytes)}</span></td>${cells}</tr>`
       })
       .join('')
@@ -513,7 +520,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
       'Drives',
       `${missing.length ? '<meta http-equiv="refresh" content="10">' : ''}<h1>Drives</h1>
 <p class="dim">Every recording the drive recorder made, newest first. ${missing.length ? `Working out ${missing.length} summar${missing.length === 1 ? 'y' : 'ies'} (each log is read once); this page refreshes.` : ''}</p>
-<table><tr><th>Started</th><th>Length</th><th>Distance</th><th>Top km/h</th><th>Top rpm</th><th>AHA/VSA/ABS</th><th>Fault codes</th></tr>${rows || '<tr><td colspan="7">None.</td></tr>'}</table>
+<table><tr><th>Started</th><th>Length</th><th>Distance</th><th>Top ${U.speed}</th><th>Top rpm</th><th>AHA/VSA/ABS</th><th>Fault codes</th></tr>${rows || '<tr><td colspan="7">None.</td></tr>'}</table>
 <p>${showParked ? '<a href="/drives">Hide the parked recordings</a>' : hidden ? `<a href="/drives?all=1">Show ${hidden} parked recording${hidden === 1 ? '' : 's'}</a> (ignition on, car not moving)` : ''}</p>`,
       { wide: true },
     )
@@ -542,6 +549,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
     const d = drives && drives.get(name)
     if (!d) return null
     const units = readSettings().units
+    const U = distUnits()
     const sm = d.summary
     if (!sm) {
       if (!d.recording) drives.want([name])
@@ -552,7 +560,7 @@ ${n.links.map(l => row(`${l.type}`, [l.state, l.name, l.ip, l.signal === null ? 
     const m = sm.max
     const gears = Object.entries(sm.gearS).sort().map(([g, s]) => `${esc(g)} ${mmss(s)}`).join(' · ') || '--'
     const rq = sm.requests
-    const S = sm.series
+    const S = sm.series.map(r => (r[1] === null ? r : [r[0], r[1] * U.k, ...r.slice(2)])) // speed in the chosen unit
     // series columns: t, speed, rpm, boost, latG, longG, coolant, throttle, gear
     return page(
       'Drive',
@@ -561,18 +569,18 @@ ${d.clockJumpS ? `<p class="dim">The unit's clock was corrected by ${esc(fmtDura
 <p><a href="/drives">← All drives</a></p>
 <div class="grid"><div><h2>Trip</h2><table>
 ${row('Length', fmtDuration((sm.end - sm.start) / 1000))}${row('Moving', fmtDuration(sm.movingS))}
-${row('Distance', parked(sm) ? 'parked' : `${sm.distanceKm.toFixed(1)} km`)}${row('Odometer', sm.odometer.start === null ? '--' : `${sm.odometer.start.toLocaleString()} → ${sm.odometer.end.toLocaleString()} km`)}
+${row('Distance', parked(sm) ? 'parked' : `${(sm.distanceKm * U.k).toFixed(1)} ${U.dist}`)}${row('Odometer', sm.odometer.start === null ? '--' : `${Math.round(sm.odometer.start * U.k).toLocaleString()} → ${Math.round(sm.odometer.end * U.k).toLocaleString()} ${U.dist}`)}
 ${row('Fuel', sm.fuelPct.start === null ? '--' : `${sm.fuelPct.start} → ${sm.fuelPct.end} %`)}${row('Outside', temp(sm.outsideC, units))}
 ${row('Time in each gear (m:ss)', gears)}${row('Stalls', sm.stalls)}</table></div>
 <div><h2>Peaks</h2><table>
-${row('Speed', n(m.speedKmh, 0, 'km/h'))}${row('Engine', `${m.rpm} rpm`)}${row('Boost', n(m.boostBar, 2, 'bar'))}
+${row('Speed', n(m.speedKmh * U.k, 0, U.speed))}${row('Engine', `${m.rpm} rpm`)}${row('Boost', n(m.boostBar, 2, 'bar'))}
 ${row('Lateral G (1 s average)', n(m.latG, 2, 'g'))}${row('Accelerating', n(m.longG, 2, 'g'))}${row('Braking', `${n(m.brakeG, 2, 'g')} · ${n(m.brakeMpa, 1, 'MPa')}`)}
 ${row('Coolant', temp(m.coolantC, units))}${row('Intake air', temp(m.intakeC, units))}</table></div>
 <div><h2>Safety systems and faults</h2><table>
 ${row('AHA (Agile Handling Assist)', sm.events.agile)}${row('VSA interventions', sm.events.active)}${row('ABS', sm.events.abs)}
 ${row('Fault codes', !rq ? '<span class="dim">not read (listen-only recording)</span>' : rq.codes.length ? `<span class="bad">${esc(rq.codes.join(', '))}</span>` : 'none')}
 ${row('Battery', !rq || rq.batteryV.min === null ? '--' : `${rq.batteryV.min.toFixed(2)} – ${rq.batteryV.max.toFixed(2)} V`)}</table></div></div>
-${chart(S, 1, 'Speed', 'km/h', { zero: true })}${chart(S, 2, 'Engine', 'rpm', { zero: true })}${chart(S, 3, 'Boost', 'bar')}
+${chart(S, 1, 'Speed', U.speed, { zero: true })}${chart(S, 2, 'Engine', 'rpm', { zero: true })}${chart(S, 3, 'Boost', 'bar')}
 ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudinal G' })}${chart(S, 7, 'Accelerator', '%', { zero: true })}${chart(S, 6, 'Coolant', '°C')}
 <p class="dim">One point a second from the bus recording. Peaks are worked out five times a second.</p>`,
       { wide: true },

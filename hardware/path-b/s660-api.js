@@ -328,6 +328,7 @@ const SETTINGS = {
   carplayEnabled: { default: true, allowed: [true, false] },
   autoRunCarplay: { default: true, allowed: [true, false] },
   units: { default: 'c', allowed: ['c', 'f'] },
+  distanceUnits: { default: 'km', allowed: ['km', 'mi'] }, // km and km/h, or miles and mph
   clock: { default: '24h', allowed: ['24h', '12h'] },
   handDrive: { default: 'rhd', allowed: ['rhd', 'lhd'] },
   fps: { default: 30, allowed: [30, 60] },

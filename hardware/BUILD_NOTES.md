@@ -3182,6 +3182,14 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
 - Ending a drive when the engine stops was considered and not done: that drive had the engine running on both sides of
   the jump, so it would not have helped.
 
+### 46.4b Speed and distance in miles (2026-12-12)
+
+Settings > Options > **Speed and distance**: `km/h · km` (default) or `mph · miles`, for British cars
+(`distanceUnits`, `km` | `mi`). The car still reports km and km/h; only what is shown changes: on the unit, the
+Vehicle panel's speed, wheel speeds and odometer; on the web interface, the live vehicle data (speed, wheels, range,
+odometer; the dash's economy becomes UK mpg, 1 km/L = 2.8248 mpg) and the Drives list and drive pages (distance, top
+speed, odometer, the speed chart). Fuel stays in litres, as UK pumps sell it.
+
 ### 46.5 Not yet verified in the car
 
 The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
