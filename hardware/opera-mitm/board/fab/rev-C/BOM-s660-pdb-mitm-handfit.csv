@@ -1,0 +1,13 @@
+Designator,Comment,Footprint,LCSC Part #,MPN,Manufacturer
+K1,"G6K-2F-Y 5VDC (JLCPCB ""Standard Only"": hand-solder; marked DNP in the design)",Relay_SMD:Relay_DPDT_Omron_G6K-2F-Y,C2982926,G6K-2F-Y 5VDC,Omron
+BT401,CR2032,Battery:BatteryHolder_Keystone_103_1x20mm,,,
+F101,5A mini blade,Fuse:Fuseholder_Blade_Mini_Keystone_3568,,,
+FAN_CASE1,FAN2 KK254 4-pin,Connector:FanPinHeader_1x04_P2.54mm_Vertical,,,
+FAN_CASE2,FAN3 KK254 4-pin,Connector:FanPinHeader_1x04_P2.54mm_Vertical,,,
+FAN_CPU1,FAN1 KK254 4-pin,Connector:FanPinHeader_1x04_P2.54mm_Vertical,,,
+J1,Micro-Fit 43045-1000,Connector_Molex:Molex_Micro-Fit_3.0_43045-1000_2x05_P3.00mm_Horizontal,,,
+J101,Micro-Fit 43045-0600,Connector_Molex:Molex_Micro-Fit_3.0_43045-0600_2x03_P3.00mm_Horizontal,,,
+J105,Pi 40-pin,Connector_IDC:IDC-Header_2x20_P2.54mm_Horizontal,,,
+J107,SMA GPS antenna,Connector_Coaxial:SMA_Amphenol_901-143_Horizontal,,,
+JP101,"MKDS 1/2-3,5",s660-pdb-mitm:Phoenix_MKDS_1_2_3.5_1751248,,1751248,Phoenix Contact
+K101,G2RL-1A DC12,Relay_THT:Relay_SPST_Omron_G2RL-1A,,G2RL-1A DC12,Omron
