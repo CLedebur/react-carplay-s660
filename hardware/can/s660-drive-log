@@ -11,6 +11,12 @@
 # (ignition off), so every ignition-on is one file, however many stops a trip has. The setting is
 # re-read every 2 s, so a change applies at once (a new file in the new mode). The newest recordings
 # are kept up to CAP_BYTES; the oldest go first. The state is in /run/s660-drive-log.json for the UI.
+#
+# The Pi has no battery clock: it boots on the last saved time and jumps when it reaches a time server, often after a
+# recording has begun or even ended. So the recorder also keeps DIR/clock-<boot tag>.jsonl: one line at start and one
+# each time the wall clock moves more than CLOCK_STEP_S against CLOCK_MONOTONIC (which never jumps):
+#   {"mono": <monotonic s>, "off": <wall - monotonic, s>}
+# The last line of a boot is its corrected clock; s660-drives.js moves that boot's recordings onto it.
 import collections, glob, json, os, re, signal, socket, struct, subprocess, sys, threading, time
 
 SETTINGS = os.environ.get("S660_SETTINGS_FILE", "/persist/ui/settings.json")
@@ -21,6 +27,7 @@ DIAG = os.environ.get("S660_DIAG", "/usr/local/sbin/s660-diag")
 SESSION = os.environ.get("S660_DIAG_SESSION", "/run/s660-diag-session")
 OWN = SESSION + ".drive-log"            # our session, as opposed to a manual s660-diag one
 CAP_BYTES = 20 * 1024 ** 3
+CLOCK_STEP_S = 2.0                      # a wall-clock move this big is a correction, not drift
 QUIET_S = 10                            # bus silent this long = ignition off: the recording ends
 TICK_S = 1
 # Load, coolant, trims, MAP, rpm, speed, timing, intake, throttle, wide-band O2, catalyst, absolute
@@ -82,6 +89,15 @@ def boot_tag():
         return open("/proc/sys/kernel/random/boot_id").read()[:4]
     except OSError:
         return "0000"
+
+
+def clock_note(off):
+    try:
+        os.makedirs(DIR, exist_ok=True)
+        with open(os.path.join(DIR, f"clock-{boot_tag()}.jsonl"), "a") as f:
+            f.write(json.dumps({"mono": round(time.monotonic(), 3), "off": round(off, 3)}) + "\n")
+    except OSError as e:
+        print(f"clock note not written: {e}", flush=True)
 
 
 def prune():
@@ -198,7 +214,14 @@ def main():
     signal.signal(signal.SIGTERM, bye)
     signal.signal(signal.SIGINT, bye)
     last_heard = 0.0
+    clock_off = time.time() - time.monotonic()
+    clock_note(clock_off)
     while True:
+        off = time.time() - time.monotonic()
+        if abs(off - clock_off) > CLOCK_STEP_S:
+            print(f"wall clock moved {off - clock_off:+.0f} s", flush=True)
+            clock_off = off
+            clock_note(off)
         setting = mode_setting()
         heard = bus_heard()
         now = time.time()

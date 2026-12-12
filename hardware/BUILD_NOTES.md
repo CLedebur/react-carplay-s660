@@ -3171,6 +3171,14 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
   it is taken out of every figure, the start and end are moved onto the corrected clock, and the Drives list shows
   and sorts by the corrected date. The drive page says when a correction was made. `VERSION` went to 2, so every
   summary is worked out again in the background.
+- **The boot's clock log** (same day): a jump is only visible inside a recording if it happens during one. The recorder
+  (`s660-drive-log`) now also keeps `clock-<boot tag>.jsonl` in the drives folder: a line at start and one whenever
+  the wall clock moves more than 2 s against `CLOCK_MONOTONIC`, `{"mono": s, "off": wall - mono}`. The last line is
+  the boot's corrected clock. A summary first removes any jump inside the recording, then finds the stretch of that
+  log the recording ended in and moves it by the difference to the last line, so a drive that ended before the Pi got
+  online gets its real date too. A summary is worked out again when its boot's clock log grows (`clockBytes`).
+  `VERSION` 3. Tested: a +300 s move with timesyncd stopped and its -300 s correction were both logged within the
+  1 s tick. Note: timesyncd puts back a manual `date -s` within milliseconds while it runs, so stop it to test.
 - Ending a drive when the engine stops was considered and not done: that drive had the engine running on both sides of
   the jump, so it would not have helped.
 

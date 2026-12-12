@@ -18,7 +18,7 @@ const { decode, parseLine, dtcList, IDS } = require('./s660-can')
 const DRIVES_DIR = process.env.S660_DRIVES_DIR || '/persist/can/drives'
 const SUMMARY_DIR =
   process.env.S660_SUMMARY_DIR || (fs.existsSync('/persist/ui') ? '/persist/ui/drives' : path.join(os.homedir(), '.s660-drive-summaries'))
-const VERSION = 2 // bump when the summary changes, so old ones are worked out again (2: clock jumps removed)
+const VERSION = 3 // bump when the summary changes, so old ones are worked out again (2: clock jumps removed, 3: the boot's clock log)
 const NAME = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)(\d\d)-[0-9a-f]{4}-(listen|engine)$/
 const STEP_MS = 200 // the stats look at the bus this often
 const SERIES_MS = 1000 // one trace point a second
@@ -33,6 +33,8 @@ const STALL_MOVING_MS = 2000
 // middle of a drive (2026-12-04: a day forward, so an 8-minute drive read 23 h 22 min). A recording only stays open
 // while the bus is busy (the recorder ends it after 10 s of quiet), so a gap this long between two frames, or any step
 // back, is the clock moving, not time passing: it is taken out, and the times are moved onto the corrected clock.
+// The recorder also logs each boot's clock corrections against CLOCK_MONOTONIC (s660-drive-log, clock-<tag>.jsonl), so
+// a recording made before the correction (one that ended before the Pi got online, say) is moved onto it as well.
 const JUMP_MS = 30 * 1000
 const BACK_MS = 2 * 1000 // an engine that stops within this long of the car moving stalled; a key-off comes later
 
@@ -144,12 +146,18 @@ const summariseLog = async logPath => {
       nextStep += STEP_MS
     }
   }
-  // The end is on the clock as last corrected; the start moves with it, so the drive is placed at its real time.
+  // Jumps inside the recording: the end is on the clock as it last read there, and the start moves with it. Then the
+  // boot's clock log moves both onto the boot's corrected clock, if it was corrected later on.
+  let later = 0
   if (s.start !== null) {
     s.start += shift
     s.end += shift
+    const name = path.basename(logPath, '.log')
+    if (NAME.test(name)) later = clockCorrection(readClock(clockPath(path.dirname(logPath), name)), s.end)
+    s.start += later
+    s.end += later
   }
-  s.clockJumpS = Math.round(shift / 1000)
+  s.clockJumpS = Math.round((shift + later) / 1000)
   for (const k of ['distanceKm', 'movingS']) s[k] = Math.round(s[k] * 100) / 100
   for (const g in s.gearS) s.gearS[g] = Math.round(s.gearS[g])
   for (const k in s.max) if (typeof s.max[k] === 'number') s.max[k] = Math.round(s.max[k] * 100) / 100
@@ -191,6 +199,38 @@ const summarise = async (logPath, jsonlPath) => ({
   requests: await summariseRequests(jsonlPath),
 })
 
+// A recording's boot tag, from its name (2026-12-04-115810-31da-engine -> 31da), and that boot's clock log.
+const bootTag = name => name.split('-')[4]
+const clockPath = (dir, name) => path.join(dir, `clock-${bootTag(name)}.jsonl`)
+const clockSize = file => {
+  try {
+    return fs.statSync(file).size
+  } catch {
+    return 0
+  }
+}
+const readClock = file => {
+  try {
+    return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(r => Number.isFinite(r.mono) && Number.isFinite(r.off))
+  } catch {
+    return []
+  }
+}
+// How far (ms) to move a time read on that boot's clock at `wallMs` to put it on the boot's last, corrected clock.
+// The stretch it belongs to is the one in which wall - off lands between that stretch's start and the next one's
+// (each mark can be up to the recorder's 1 s tick late).
+const clockCorrection = (records, wallMs) => {
+  if (records.length < 2) return 0
+  const last = records[records.length - 1].off
+  let pick = null
+  for (let k = 0; k < records.length; k++) {
+    const mono = wallMs / 1000 - records[k].off
+    const next = records[k + 1]
+    if (mono >= records[k].mono - 1.5 && (!next || mono <= next.mono + 1.5)) pick = records[k]
+  }
+  return pick ? Math.round((last - pick.off) * 1000) : 0
+}
+
 // ---- the list and the cache, for web-admin.js
 const two = n => String(n).padStart(2, '0')
 const stamp = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
@@ -204,7 +244,8 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
   const readCache = name => {
     try {
       const c = JSON.parse(fs.readFileSync(cachePath(name), 'utf8'))
-      return c.v === VERSION ? c : null
+      // A clock correction logged after the summary was made: worked out again.
+      return c.v === VERSION && (c.clockBytes || 0) === clockSize(clockPath(DRIVES_DIR, name)) ? c : null
     } catch {
       return null
     }
@@ -245,14 +286,16 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
     const log = path.join(DRIVES_DIR, `${name}.log`)
     const jsonl = path.join(DRIVES_DIR, `${name}.jsonl`)
     // Lowest CPU priority, and (where ionice is) disk reads only when nothing else wants the disk.
+    const clockAt = clockSize(clockPath(DRIVES_DIR, name)) // as the summary will read it
     const cmd = [...(idleIo ? ['ionice', '-c3'] : []), 'nice', '-n', '19', process.execPath, __filename, log, jsonl]
     execFile(cmd[0], cmd.slice(1), { timeout: 15 * 60 * 1000, maxBuffer: 64 << 20 }, (err, out) => {
       if (err) failed.add(name)
       if (!err) {
         try {
           fs.mkdirSync(SUMMARY_DIR, { recursive: true })
-          JSON.parse(out) // only a complete summary is kept
-          fs.writeFileSync(`${cachePath(name)}.tmp`, out)
+          const sum = JSON.parse(out) // only a complete summary is kept
+          sum.clockBytes = clockAt
+          fs.writeFileSync(`${cachePath(name)}.tmp`, JSON.stringify(sum))
           fs.renameSync(`${cachePath(name)}.tmp`, cachePath(name))
         } catch {}
       }
@@ -300,7 +343,7 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
   return { list, want, prune, get, background, backgroundPass, working: () => busy, waiting: () => queue.length }
 }
 
-module.exports = { createDrives, summarise, NAME }
+module.exports = { createDrives, summarise, NAME, clockCorrection }
 
 if (require.main === module) {
   summarise(process.argv[2], process.argv[3]).then(
