@@ -3,12 +3,19 @@
 // data and the drive history. Loaded by s660-api.js; no npm deps.
 //
 // It is OFF until the Settings page turns it on, and off again after a reboot, 30 minutes without use,
-// or too many wrong PINs. Turning it on makes a fresh 6-digit PIN that only the head unit's screen
-// shows, so being in the car is the proof of presence and no password is stored. It speaks plain HTTP
-// on the local network (home Wi-Fi or the phone's tethering): do not forward it to the Internet.
+// or too many wrong PINs. It also stays on by itself while the unit is on a Wi-Fi network marked "Always enable
+// web server" (s660-netrules.js), with no idle time-out there.
+//
+// The login is a 6-digit PIN. Until a fixed PIN is set, each switch-on makes a fresh single-use PIN that only the
+// head unit's screen shows. A fixed PIN (BUILD_NOTES §46) is set with the knob (Settings > Options > Web interface
+// PIN, which first asks for the old one) or over SSH (`s660-web pin`, for a forgotten one); only its scrypt hash
+// is kept, in /persist/ui/web-pin.json. It speaks plain HTTP on the local network (home Wi-Fi or the phone's
+// tethering): do not forward it to the Internet.
 'use strict'
+const fs = require('fs')
 const http = require('http')
 const os = require('os')
+const path = require('path')
 const crypto = require('crypto')
 const { execFile } = require('child_process')
 
@@ -18,6 +25,36 @@ const MAX_BAD_PINS = 5 // in a row, then a lockout
 const LOCKOUT_MS = 60 * 1000
 const MAX_LOCKOUTS = 3 // then the server turns itself off and must be re-enabled on the unit
 const COOKIE = 's660s'
+const PIN_RE = /^[0-9]{6}$/
+const PIN_FILE =
+  process.env.S660_PIN_FILE || (fs.existsSync('/persist/ui') ? '/persist/ui/web-pin.json' : path.join(os.homedir(), '.s660-web-pin.json'))
+
+// ---- the fixed PIN: a salted scrypt hash. Read on every check, so `s660-web pin` takes effect without a restart.
+const readFixedPin = () => {
+  try {
+    const f = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8'))
+    return typeof f.salt === 'string' && typeof f.hash === 'string' ? f : null
+  } catch {
+    return null
+  }
+}
+const pinIsFixed = () => readFixedPin() !== null
+const fixedPinMatches = given => {
+  const f = readFixedPin()
+  if (!f || !PIN_RE.test(String(given))) return false
+  const a = crypto.scryptSync(String(given), Buffer.from(f.salt, 'hex'), 32)
+  const b = Buffer.from(f.hash, 'hex')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+const setFixedPin = pin => {
+  if (!PIN_RE.test(String(pin))) throw new Error('a PIN is 6 digits')
+  const salt = crypto.randomBytes(16)
+  const hash = crypto.scryptSync(String(pin), salt, 32)
+  const tmp = `${PIN_FILE}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify({ salt: salt.toString('hex'), hash: hash.toString('hex'), set: new Date().toISOString() }), { mode: 0o600 })
+  fs.renameSync(tmp, PIN_FILE)
+}
+const clearFixedPin = () => fs.rmSync(PIN_FILE, { force: true })
 
 const LABELS = {
   carplayEnabled: 'CarPlay (off: the phone cannot connect)',
@@ -34,6 +71,10 @@ const LABELS = {
   gearPopup: 'Gear pop-up (seconds, 0 = off)',
   vsaPopup: 'AHA / VSA pop-up (seconds, 0 = off)',
   accent: 'Highlight colour',
+}
+const WIFI_RULE_LABELS = {
+  stopCarplay: ['Stop CarPlay while connected to this network', 'only while the handbrake is on; releasing it starts CarPlay'],
+  webServer: ['Always enable web server while connected to this network', 'on port 8080, no idle time-out'],
 }
 const VALUE_LABELS = { true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
   admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow 2', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
@@ -81,6 +122,7 @@ svg.chart .ax{stroke:var(--line);stroke-width:1}svg.chart .ln{fill:none;stroke:v
 /* fill: main takes 90 % of the width and the rest of the viewport's height, and its pre scrolls inside it (Logs) */
 body.fill{height:100vh;height:100dvh;display:flex;flex-direction:column}body.fill main{flex:1;min-height:0;display:flex;flex-direction:column;width:90%;max-width:none;padding:12px 0}
 body.fill main pre{flex:1;min-height:0;margin:0}
+form.rules{margin-top:8px;border-top:1px solid var(--line);padding-top:4px}form.rules label.inline{margin:6px 0;align-items:flex-start}
 .gdot{width:180px;height:180px}.gdot circle.ring{fill:none;stroke:var(--line)}.gdot circle.dot{fill:var(--accent)}`
 
 const CLIENT_JS = `
@@ -154,33 +196,43 @@ const VEHICLE_JS = `
 
 const page = (title, body, { nav = true, wide = false, fill = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}</style></head><body${fill ? ' class="fill"' : ''}>
-<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
+<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
 <main${wide ? ' class="wide"' : ''}>${body}</main><script>${CLIENT_JS}</script></body></html>`
 
 const createWebAdmin = deps => {
   const { stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives } = deps
+  let netRules = deps.netRules || null // s660-netrules.js: the module (rules file) and the running service
   let server = null
-  let pin = null
+  let pin = null // the single-use PIN, used only while no fixed PIN is set
   let lastActivity = 0
   let idleTimer = null
   const sessions = new Map() // token -> { seen, ip }: a session only works from the address that logged in
   let badPins = 0
   let lockedUntil = 0
   let lockouts = 0
+  let auto = null // the Wi-Fi network that keeps the server on ("Always enable web server"), or null
+  let startedByAuto = false
+  let autoOffByUser = false // switched off by hand on that network: stays off until the unit leaves it
+  let autoBlocked = false // switched off after too many wrong PINs: auto-on waits until someone at the unit turns it on
 
   const addresses = () =>
     Object.entries(os.networkInterfaces())
       .filter(([name]) => /^(wlan|eth|bnep)/.test(name))
       .flatMap(([, list]) => list.filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address))
 
-  const status = () => ({
-    enabled: !!server,
-    port: PORT,
-    pin: server ? pin : null,
-    urls: server ? addresses().map(ip => `http://${ip}:${PORT}`) : [],
-  })
+  const status = () => {
+    const fixed = pinIsFixed()
+    return {
+      enabled: !!server,
+      port: PORT,
+      pin: server && !fixed ? pin : null,
+      pinFixed: fixed,
+      auto: server && auto ? auto : null,
+      urls: server ? addresses().map(ip => `http://${ip}:${PORT}`) : [],
+    }
+  }
 
-  const disable = () => {
+  const stop = () => {
     if (idleTimer) clearInterval(idleTimer)
     idleTimer = null
     if (server) {
@@ -193,18 +245,19 @@ const createWebAdmin = deps => {
     badPins = 0
     lockedUntil = 0
     lockouts = 0
+    startedByAuto = false
   }
 
   const newPin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0')
 
-  const enable = () => {
+  const start = () => {
     if (server) return
     pin = newPin()
     lastActivity = Date.now()
     server = http.createServer((req, res) => {
       route(req, res).catch(err => send(res, 500, page('Error', `<h1>Something broke</h1><p class="bad">Please try again.</p>`)))
     })
-    server.on('error', () => disable()) // e.g. the port is taken: stay off rather than half on
+    server.on('error', () => stop()) // e.g. the port is taken: stay off rather than half on
     // One person on a phone needs a handful of connections; this stops a flood from starving the kiosk's own server.
     server.maxConnections = 20
     server.headersTimeout = 10 * 1000
@@ -212,11 +265,34 @@ const createWebAdmin = deps => {
     server.keepAliveTimeout = 2 * 1000
     server.listen(PORT, '0.0.0.0')
     idleTimer = setInterval(() => {
-      if (Date.now() - lastActivity > IDLE_MS) disable()
+      if (!auto && Date.now() - lastActivity > IDLE_MS) stop() // on a trusted network it stays on
     }, 30 * 1000)
   }
 
+  // By hand: the unit's own screen, or s660-web over SSH.
+  const enable = () => {
+    autoOffByUser = false
+    autoBlocked = false
+    start()
+  }
+  const disable = () => {
+    if (auto) autoOffByUser = true
+    stop()
+  }
   const toggle = () => (server ? disable() : enable())
+
+  // From s660-netrules.js every few seconds: the network that wants the server on, or null.
+  const setAuto = name => {
+    if (name !== auto) {
+      if (!name && startedByAuto && server) stop() // left the trusted network: off again, unless switched on by hand
+      auto = name || null
+      autoOffByUser = false
+    }
+    if (auto && !server && !autoOffByUser && !autoBlocked) {
+      start()
+      startedByAuto = true
+    }
+  }
 
   // ---- helpers
   const send = (res, code, html, headers = {}) => {
@@ -227,12 +303,12 @@ const createWebAdmin = deps => {
     res.writeHead(303, { Location: msg ? `${to}?msg=${encodeURIComponent(msg)}` : to, ...headers })
     res.end()
   }
-  const readForm = req =>
+  const readForm = (req, limit = 4096) =>
     new Promise((resolve, reject) => {
       let body = ''
       req.on('data', c => {
         body += c
-        if (body.length > 4096) {
+        if (body.length > limit) {
           req.destroy()
           reject(new Error('form too large'))
         }
@@ -252,6 +328,7 @@ const createWebAdmin = deps => {
   }
   const flash = url => (url.searchParams.get('msg') ? `<div class="msg">${esc(url.searchParams.get('msg'))}</div>` : '')
   const pinMatches = given => {
+    if (pinIsFixed()) return fixedPinMatches(given)
     const a = Buffer.from(String(given))
     const b = Buffer.from(pin || '')
     return a.length === b.length && crypto.timingSafeEqual(a, b)
@@ -261,7 +338,7 @@ const createWebAdmin = deps => {
   const loginPage = (note = '') =>
     page(
       'Log in',
-      `<h1>Log in</h1><p>Enter the 6-digit PIN shown on the head unit (Settings → Options).</p>${note}
+      `<h1>Log in</h1><p>${pinIsFixed() ? 'Enter your 6-digit web interface PIN.' : 'Enter the 6-digit PIN shown on the head unit (Settings → Options).'}</p>${note}
 <form method="post" action="/login"><label for="pin">PIN</label>
 <input id="pin" name="pin" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" autofocus required>
 <p><button>Log in</button></p></form>`,
@@ -459,8 +536,17 @@ ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudin
     return seen
   }
 
+  // The two per-network toggles (s660-netrules.js). Each box saves as soon as it changes.
+  const rulesForm = (name, rule) =>
+    !netRules
+      ? ''
+      : `<form data-ajax method="post" action="/wifi/rules" class="rules"><input type="hidden" name="name" value="${esc(name)}">${Object.entries(WIFI_RULE_LABELS)
+          .map(([k, [label, note]]) => `<label class="inline"><input type="checkbox" name="${k}" value="1"${rule && rule[k] ? ' checked' : ''} onchange="this.form.requestSubmit()"> <span>${esc(label)} <span class="dim">· ${esc(note)}</span></span></label>`)
+          .join('')}</form>`
+
   const wifiPage = async url => {
     const [saved, active, nearby, net] = await Promise.all([savedWifi(), activeNames(), scanResults(), network()])
+    const rules = netRules ? netRules.readRules().wifi : {}
     // NetworkManager stops scanning while connected, so the cache can be empty: ask for a scan and look again once.
     const rescanning = nearby.size === 0 && !url.searchParams.has('r')
     if (rescanning) run('sudo', ['-n', 'nmcli', 'dev', 'wifi', 'rescan'])
@@ -478,7 +564,7 @@ ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudin
 ${isActive ? '' : `<form data-ajax method="post" action="/wifi/connect">${hidden('name', name)}<button${near ? '' : ' disabled'}>Connect now</button></form>`}
 <details><summary>Change password</summary><form data-ajax method="post" action="/wifi/password">${hidden('name', name)}<input name="psk" type="password" minlength="8" maxlength="63" placeholder="New password" required autocomplete="off"><button>Save</button></form></details>
 ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="post" action="/wifi/delete">${hidden('name', name)}<button class="danger">Delete</button></form>`}
-</div></li>`
+</div>${rulesForm(name, rules[name])}</li>`
       })
       .join('')
 
@@ -512,6 +598,74 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
 <label for="place">Preference</label><select id="place" name="place"><option value="last">Last choice</option><option value="first">First choice</option></select>
 <p><button>Save network</button> <span class="dim">Saving does not connect to it.</span></p></form>`,
     )
+  }
+
+  // ---- WireGuard (NetworkManager profiles; s660-netrules.js brings the chosen one up and down)
+  const VPN_WHEN_LABELS = { tether: "Only through the phone's Bluetooth tethering (on a drive)", always: 'On any connection (Wi-Fi too)' }
+  const vpnPage = async url => {
+    if (!netRules) return page('VPN', '<h1>VPN</h1><p class="bad">The network rules are not installed on this unit (s660-netrules.js).</p>')
+    const profiles = await netRules.service.wireguardProfiles()
+    const { vpn } = netRules.readRules()
+    const st = netRules.service.status().vpn
+    const hidden = (name, v) => `<input type="hidden" name="${name}" value="${esc(v)}">`
+    const details = await Promise.all(
+      profiles.map(p => run('nmcli', ['-t', '-f', 'ipv4.addresses,ipv4.dns', 'con', 'show', 'id', p.name]).then(r => nmRows(r.out))),
+    )
+    const rows = profiles
+      .map((p, i) => {
+        const chosen = vpn.active === p.name
+        const field = key => (details[i].find(([k]) => k === key) || [])[1] || '--'
+        const tag = p.up ? '<span class="tag ok">● connected</span>' : chosen ? '<span class="tag">chosen · waiting for its connection</span>' : ''
+        return `<li class="net"><div class="top"><b>${esc(p.name)}</b>${tag}</div><span class="dim">Address ${esc(field('ipv4.addresses'))} · DNS ${esc(field('ipv4.dns'))}</span><div class="acts">
+${chosen ? '' : `<form data-ajax method="post" action="/vpn/use">${hidden('name', p.name)}<button>Use this one</button></form>`}
+<form data-ajax data-confirm="Delete ${esc(p.name)}? Its keys are deleted with it." method="post" action="/vpn/delete">${hidden('name', p.name)}<button class="danger">Delete</button></form></div></li>`
+      })
+      .join('')
+    const headline = !vpn.active
+      ? 'No VPN chosen.'
+      : `<b>${esc(vpn.active)}</b> · ${st.up ? '<span class="ok">connected</span>' : st.wanted ? (st.error ? `<span class="bad">could not connect: ${esc(st.error)}</span> (tries again every minute)` : 'connecting…') : 'not connected (waiting for its connection)'}`
+    return page(
+      'VPN',
+      `${flash(url)}<h1>VPN (WireGuard)</h1>
+<div class="card focus">${headline}
+${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name', '')}<p><button>Don't use a VPN</button></p></form>` : ''}</div>
+<h2>Connect when</h2>
+<form data-ajax method="post" action="/vpn/when">${netRules.VPN_WHEN.map(w => `<label class="inline"><input type="radio" name="when" value="${w}"${vpn.when === w ? ' checked' : ''} onchange="this.form.requestSubmit()"> ${esc(VPN_WHEN_LABELS[w])}</label>`).join('')}</form>
+<h2>Profiles</h2>
+<p class="dim">One at a time. The chosen one connects by itself when its connection is up and disconnects when it is not.</p>
+<ul class="nets">${rows || '<li class="net">None yet. Add one below.</li>'}</ul>
+<h2>Add a profile</h2>
+<form data-ajax method="post" action="/vpn/add" class="card">
+<label for="vname">Name <span class="dim">(letters, digits, - and _; up to 12)</span></label><input id="vname" name="name" type="text" maxlength="12" pattern="[A-Za-z0-9_-]{1,12}" required autocomplete="off" autocapitalize="off" placeholder="home">
+<label for="conf">WireGuard configuration <span class="dim">(paste the whole .conf: [Interface] and [Peer])</span></label>
+<textarea id="conf" name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px"></textarea>
+<p><button>Save profile</button> <span class="dim">It contains your private key: add it over your home Wi-Fi, not a public network.</span></p></form>
+<p class="dim">To reach only your home network, set the peer's AllowedIPs to its subnet (for example 192.168.1.0/24). 0.0.0.0/0 sends all of the unit's traffic home.</p>`,
+    )
+  }
+
+  // A pasted wg-quick file, imported by NetworkManager. The profile is named wg-<name> (also its interface name).
+  const importVpn = async (name, conf) => {
+    if (!/^[A-Za-z0-9_-]{1,12}$/.test(name)) return 'A name is 1 to 12 letters, digits, - or _.'
+    if (!/^\s*\[Interface\]/im.test(conf) || !/^\s*PrivateKey\s*=/im.test(conf) || !/^\s*\[Peer\]/im.test(conf) || !/^\s*Endpoint\s*=/im.test(conf))
+      return 'That does not look like a WireGuard configuration: it needs [Interface] with a PrivateKey, and a [Peer] with an Endpoint.'
+    if (/^\s*(PreUp|PostUp|PreDown|PostDown|SaveConfig)\s*=/im.test(conf)) return 'Remove the PreUp / PostUp / PreDown / PostDown / SaveConfig lines: they are wg-quick scripts and are not used.'
+    const id = `wg-${name}`
+    const existing = nmRows((await run('nmcli', ['-t', '-f', 'NAME', 'con', 'show'])).out).map(r => r[0])
+    if (existing.includes(id)) return `A profile named ${id} already exists. Delete it first.`
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's660-wg-'))
+    const file = path.join(dir, `${id}.conf`)
+    try {
+      fs.writeFileSync(file, conf.replace(/\r\n/g, '\n'), { mode: 0o600 })
+      const r = await run('sudo', ['-n', 'nmcli', 'con', 'import', 'type', 'wireguard', 'file', file], 15000)
+      if (!r.ok) return `NetworkManager refused it: ${r.err.split('\n').pop()}`
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    // s660-netrules.js decides when it runs, never NetworkManager on its own.
+    await run('sudo', ['-n', 'nmcli', 'con', 'mod', 'id', id, 'connection.autoconnect', 'no'])
+    await run('sudo', ['-n', 'nmcli', 'con', 'down', 'id', id]) // import starts it
+    return null
   }
 
   const LOG_UNITS = { carplay: 'carplay.service', network: 'NetworkManager.service', bluetooth: 'bluetooth.service' }
@@ -582,14 +736,17 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
         if (!server) return // switched off while this request was in flight
         const token = crypto.randomBytes(24).toString('hex')
         sessions.set(token, { seen: Date.now(), ip: clientIp(req) })
-        pin = newPin() // single use: a PIN seen on the network is worthless once it has been used
+        if (!pinIsFixed()) pin = newPin() // single use: a PIN seen on the network is worthless once it has been used
         lastActivity = Date.now()
         return redirect(res, '/', null, { 'Set-Cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${IDLE_MS / 1000}` })
       }
       if (++badPins >= MAX_BAD_PINS) {
         badPins = 0
         lockedUntil = Date.now() + LOCKOUT_MS
-        if (++lockouts >= MAX_LOCKOUTS) disable() // too many guesses: off until someone at the unit turns it on again
+        if (++lockouts >= MAX_LOCKOUTS) {
+          autoBlocked = true // too many guesses: off, and auto-on too, until someone at the unit turns it on again
+          stop()
+        }
       }
       return send(res, 401, loginPage('<p class="bad">Wrong PIN.</p>'))
     }
@@ -672,13 +829,69 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
       setTimeout(() => execFile('sudo', ['-n', 'nmcli', 'con', 'up', 'id', name], { timeout: 45000 }, () => {}), 600)
       return redirect(res, '/wifi', `Connecting to "${name}"… if this page stops answering, reconnect to that network and reload.`)
     }
+    if (path === '/wifi/rules' && post) {
+      if (!netRules) return redirect(res, '/wifi', 'The network rules are not installed on this unit.')
+      const f = await readForm(req)
+      const name = f.get('name') || ''
+      if (!(await savedWifi()).some(c => c.name === name)) return redirect(res, '/wifi', 'No such saved network.')
+      const rules = netRules.readRules()
+      const rule = { stopCarplay: f.get('stopCarplay') === '1', webServer: f.get('webServer') === '1' }
+      if (rule.stopCarplay || rule.webServer) rules.wifi[name] = rule
+      else delete rules.wifi[name]
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      const said = Object.entries(WIFI_RULE_LABELS).map(([k, [label]]) => `${label}: ${rule[k] ? 'on' : 'off'}`).join('. ')
+      return redirect(res, '/wifi', `"${name}". ${said}.`)
+    }
     if (path === '/wifi/delete' && post) {
       const name = (await readForm(req)).get('name') || ''
       if (!(await savedWifi()).some(c => c.name === name)) return redirect(res, '/wifi', 'No such saved network.')
       if ((await activeNames()).includes(name)) return redirect(res, '/wifi', 'You are connected through that network, so it is not deleted.')
       const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
+      if (r.ok && netRules) {
+        const rules = netRules.readRules()
+        delete rules.wifi[name]
+        netRules.writeRules(rules)
+      }
       if (r.ok) await applyOrder((await savedWifi()).map(c => c.name))
       return redirect(res, '/wifi', r.ok ? `Deleted "${name}".` : 'Could not delete that network.')
+    }
+    if (path === '/vpn' && !post) return send(res, 200, await vpnPage(url))
+    if (path.startsWith('/vpn/') && post && !netRules) return redirect(res, '/vpn', 'The network rules are not installed on this unit.')
+    if (path === '/vpn/add' && post) {
+      const f = await readForm(req, 16384)
+      const err = await importVpn((f.get('name') || '').trim(), f.get('conf') || '')
+      if (!err) netRules.service.poke()
+      return redirect(res, '/vpn', err || `Saved wg-${(f.get('name') || '').trim()}. Press "Use this one" to choose it.`)
+    }
+    if (path === '/vpn/use' && post) {
+      const name = (await readForm(req)).get('name') || ''
+      if (name && !(await netRules.service.wireguardProfiles()).some(p => p.name === name)) return redirect(res, '/vpn', 'No such profile.')
+      const rules = netRules.readRules()
+      rules.vpn.active = name || null
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      return redirect(res, '/vpn', name ? `${name} is the VPN now.` : 'No VPN is used now.')
+    }
+    if (path === '/vpn/when' && post) {
+      const when = (await readForm(req)).get('when')
+      if (!netRules.VPN_WHEN.includes(when)) return redirect(res, '/vpn', 'Nothing changed.')
+      const rules = netRules.readRules()
+      rules.vpn.when = when
+      netRules.writeRules(rules)
+      netRules.service.poke()
+      return redirect(res, '/vpn', `The VPN connects: ${VPN_WHEN_LABELS[when].toLowerCase()}.`)
+    }
+    if (path === '/vpn/delete' && post) {
+      const name = (await readForm(req)).get('name') || ''
+      if (!(await netRules.service.wireguardProfiles()).some(p => p.name === name)) return redirect(res, '/vpn', 'No such profile.')
+      const rules = netRules.readRules()
+      if (rules.vpn.active === name) {
+        rules.vpn.active = null
+        netRules.writeRules(rules)
+      }
+      const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
+      return redirect(res, '/vpn', r.ok ? `Deleted ${name}.` : 'Could not delete that profile.')
     }
     if (path === '/logs' && !post) return send(res, 200, await logsPage(url))
     if (path === '/diag' && !post) return send(res, 200, await diagPage())
@@ -693,7 +906,44 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
     send(res, 404, page('Not found', '<h1>Not found</h1>'))
   }
 
-  return { status, enable, disable, toggle }
+  // The knob's "change PIN" (s660-api.js /api/webadmin/pin). Changing a fixed PIN needs the current one.
+  const checkPin = given => fixedPinMatches(given)
+  const changePin = (current, next) => {
+    if (pinIsFixed() && !fixedPinMatches(current)) throw new Error('wrong PIN')
+    setFixedPin(next)
+    sessions.clear() // everyone logs in again with the new one
+  }
+
+  const setNetRules = n => {
+    netRules = n
+  }
+
+  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
 }
 
-module.exports = { createWebAdmin, PORT }
+module.exports = { createWebAdmin, PORT, pinIsFixed }
+
+// `node web-admin.js set-pin` (the PIN on stdin) and `node web-admin.js clear-pin`: s660-web pin, over SSH, for a
+// forgotten PIN. Being logged in to the unit is the proof here, as the screen is for the knob.
+if (require.main === module) {
+  const cmd = process.argv[2]
+  if (cmd === 'clear-pin') {
+    clearFixedPin()
+    console.log('Fixed PIN removed: the web interface is back to a single-use PIN shown on the screen.')
+  } else if (cmd === 'set-pin') {
+    let input = ''
+    process.stdin.on('data', c => (input += c))
+    process.stdin.on('end', () => {
+      try {
+        setFixedPin(input.trim())
+        console.log(`PIN saved (${PIN_FILE}).`)
+      } catch (err) {
+        console.error(err.message)
+        process.exit(1)
+      }
+    })
+  } else {
+    console.error('usage: node web-admin.js set-pin < pin | clear-pin')
+    process.exit(2)
+  }
+}

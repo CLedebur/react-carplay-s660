@@ -1,6 +1,6 @@
 import { ReactNode, useRef } from 'react'
 import { Settings, toFahrenheit } from './settings'
-import { batteryState, emptyVehicle, gDot, HEADLIGHTS, RUNNING_RPM, VehicleData, WIPERS } from './vehicle'
+import { batteryState, emptyVehicle, gDot, HEADLIGHTS, RUNNING_RPM, STOPPED_V, VehicleData, WIPERS } from './vehicle'
 import { VehicleTab } from './nav'
 
 // The Vehicle panel's tabs. Read-only: the knob only moves between tabs. Values are null until the
@@ -338,7 +338,7 @@ const Body = ({ d, units }: { d: VehicleData; units: Settings['units'] }) => {
 }
 
 // Battery voltage from the OBD poll (PID 42). The trend is the last 15 minutes, newest on the right.
-const V_MIN = 11.5
+const V_MIN = 11
 const V_MAX = 14.5
 const TREND_S = 15 * 60
 
@@ -371,12 +371,12 @@ const Battery = ({ d }: { d: VehicleData }) => {
     <div className="vgrid batt">
       <Card title="Battery">
         <Big value={v === null ? '--' : v.toFixed(2)} unit="V" tone={st?.tone ?? ''} size="huge" />
-        <Bar value={v} min={V_MIN} max={V_MAX} tone={st?.tone ?? ''} ticks={[{ at: 12, label: '12' }, { at: 12.4 }, { at: 13.2 }, { at: 14, label: '14' }]} />
+        <Bar value={v} min={V_MIN} max={V_MAX} tone={st?.tone ?? ''} ticks={[{ at: STOPPED_V.low }, { at: 12, label: '12' }, { at: STOPPED_V.full }, { at: 13.2 }, { at: 14, label: '14' }]} />
       </Card>
       <Card title={running ? 'Charging system (engine running)' : 'State of charge (engine stopped)'}>
         <Big value={st ? st.label : '--'} tone={st?.tone ?? ''} size="mid" />
         <div className="note dim">
-          {running ? 'Expect 13.2–15 V while the engine runs.' : 'With the ignition on, 12.4 V or more is healthy.'}
+          {running ? 'Expect 13.2–15 V while the engine runs.' : `With the ignition on, ${STOPPED_V.good} V or more is healthy; below ${STOPPED_V.low} V, charge it.`}
         </div>
       </Card>
       <Card title="Last 15 minutes" className="span2">

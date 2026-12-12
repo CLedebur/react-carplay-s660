@@ -3081,3 +3081,70 @@ and logins are SSH key only. Anything that runs code as `s660` is root by design
   child process, one log at a time, on the first visit to the page; each is kept in `/persist/ui/drives/` (deleted when
   the recorder deletes its log). A 325 MB log takes about 45 s on the CM4. Tested with `s660-drives.test.js` and
   checked against the 2026-11-03 drive (18.4 km, 133 km/h, 29 AHA, 1 VSA, 3 ABS, the one stall).
+
+## 46. 2026-12-12 — Battery thresholds; per-network rules (garage CarPlay stop, web always on); fixed web PIN; WireGuard
+
+### 46.1 Battery "Low" / "Very Low" (engine stopped)
+
+The engine-stopped labels used the textbook **resting** table (12.6 / 12.4 / 12.1 V) and called a car that started
+normally "VERY LOW". The reading is not a resting voltage: with the ignition on, the ECU, the fuel pump's prime, the
+blower and this unit load the battery, and PID 42 is measured at the ECU. Every engine-data log on `/persist/can/drives`
+(2026-11-02 to 2026-12-12) was paired with PID 0C:
+
+- After key-on the voltage falls 0.25–0.4 V in about 20 s, then settles (2026-11-08: 12.97 → 12.24 V in 40 s;
+  2026-12-12: 11.84 → 11.59 V in 9 s).
+- Engine-stopped medians drift down over the month: 12.7–12.9 V (early November, after the trickle charger) →
+  12.0 V (12-04, 12-05) → 11.66 V (12-06) → 11.56 V, minimum 11.34 V (12-12). The car started on 12-12 and charged at
+  14.3 V. The battery is **not** flat, but this is a real downward trend, not noise: check the trickle charger.
+- Running: 14.2–14.5 V once warm, as before.
+
+`vehicle.ts` `STOPPED_V` moves the table down by about 0.35 V: FULL ≥ 12.3, GOOD ≥ 11.9, LOW ≥ 11.2, VERY LOW below.
+11.4 V now shows **LOW** (amber), not VERY LOW (red). The Battery tab's bar starts at 11 V so such readings are on it.
+
+### 46.2 Per-network rules (`s660-netrules.js`, a sixth kiosk server file)
+
+Set per saved network on the web interface's **Wi-Fi** page, kept in `/persist/ui/networks.json`, applied every 3 s
+by `s660-netrules.js` (required by `s660-api.js`, optional like `s660-can.js`):
+
+- **Stop CarPlay while connected to this network.** The garage is below ground with no mobile signal: with CarPlay
+  running, the phone leaves the home Wi-Fi for the dongle's and goes offline. While the unit is on such a network
+  **and** the CAN handbrake bit (0x1A6) has been on for 3 s, `GET /api/netrules` reports `hold.active`, and the app
+  treats CarPlay exactly as Settings > CarPlay > off (page reload, dongle never started), with its own "CarPlay is
+  paused" page and strip pill. Releasing the handbrake ends it at once. The hold is never saved, so a power cut cannot
+  leave CarPlay off. With no CAN data (ignition off, adapter unplugged) there is no hold. The app waits for the first
+  `/api/netrules` answer before starting the dongle; otherwise every hold-triggered reload would start CarPlay for a
+  moment and reload again.
+- **Always enable web server while connected to this network.** The web interface (port 8080) switches itself on, with
+  no idle time-out, and goes off when the unit leaves the network if it was started that way. Switched off by hand on
+  that network, it stays off until the unit leaves. After three PIN lockouts it stays off, auto-on included, until it
+  is switched on at the unit or over SSH.
+
+### 46.3 Fixed web PIN
+
+With the server on by itself on the bench there may be no screen to read a single-use PIN from. A fixed 6-digit PIN can
+now be set; only its scrypt hash is stored (`/persist/ui/web-pin.json`, mode 600), and it is read on every login.
+- **Knob:** Settings > Options > Web interface PIN. A full-screen PIN pad: turn picks the digit, push takes it, BACK
+  takes it back (or leaves). With a fixed PIN set, the current one is asked for and checked first
+  (`POST /api/webadmin/pin {"check"}`), then the new one twice. Saving logs every web session out.
+- **SSH (forgotten PIN):** `s660-web pin` (asks twice, no echo) or `s660-web pin clear` (back to single-use).
+Until one is set nothing changes: the screen shows a fresh single-use PIN each time.
+
+### 46.4 WireGuard
+
+NetworkManager 1.52 has WireGuard built in and the kernel ships `wireguard.ko`, so no package is added. Profiles are
+NetworkManager connections, which already live on `/persist/nm-connections` (bind mount), so they outlive the overlay.
+- Web interface **VPN** page: paste a wg-quick `.conf`, name it (saved as `wg-<name>`, also its interface name),
+  imported with `nmcli con import type wireguard` from a 600 temp file that is deleted at once, then set
+  `autoconnect no`. PreUp/PostUp/PreDown/PostDown/SaveConfig lines are refused (wg-quick scripts, never run).
+- At most one is chosen. `s660-netrules.js` brings it up when the unit is online through the phone's Bluetooth
+  tethering (default) or through any link (option), takes it down otherwise, and retries a failed start each minute.
+- For Home Assistant only, set the peer's AllowedIPs to the home subnet; 0.0.0.0/0 sends everything home.
+- Verified on the unit with a dummy profile (TEST-NET endpoint, 10.99.0.0/24): import, autoconnect off, up on "any
+  link" over Wi-Fi (`wg-e2etest` interface UP), down again on "tethering only", delete. **Not yet tried against the
+  real Home Assistant server over the phone's tethering.**
+
+### 46.5 Not yet verified in the car
+
+The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
+ignition on in the garage: CarPlay should stop about 3 s after the handbrake is on (on a marked network), and start
+again when it is released.

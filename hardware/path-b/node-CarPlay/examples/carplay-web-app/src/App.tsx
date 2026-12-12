@@ -25,6 +25,7 @@ import { Settings, StartSettings, reloadPending } from './settings'
 import { useNetwork } from './useNetwork'
 import { useSettings } from './useSettings'
 import { useWebAdmin } from './useWebAdmin'
+import { useNetRules } from './useNetRules'
 import { useSystemStats } from './useSystemStats'
 import { useVehicle, VEHICLE_POLL_MS, VEHICLE_STATUS_POLL_MS } from './useVehicle'
 import { InitEvent, RenderErrorEvent } from './worker/render/RenderEvents'
@@ -76,6 +77,7 @@ const SCREENSHOT_VIEW = new URLSearchParams(window.location.search).has('view')
 // Backstops navigator.usb.ondisconnect, which was measured taking 15-30s to fire after a
 // physical unplug on this hardware/browser combo.
 const POLL_INTERVAL_MS = 2000
+const NETRULES_POLL_MS = 2000 // the handbrake hold (useNetRules.ts)
 
 // Status/error line shown on the splash screen (BUILD_NOTES-adjacent: previously these
 // conditions only ever reached console.error in a kiosk with no devtools — invisible).
@@ -313,6 +315,14 @@ function App() {
   const { settings, loaded: settingsLoaded, update: updateSettings, preview: previewSettings } = useSettings()
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  // CarPlay runs when it is switched on AND no network rule holds it off (s660-netrules.js: the handbrake is on at a
+  // network marked "Stop CarPlay while connected to this network"). The hold is the same off as the setting, but is
+  // never saved: it ends by itself when the handbrake is released or the unit leaves that network.
+  const { rules: netRules, loaded: netRulesLoaded } = useNetRules(NETRULES_POLL_MS)
+  const carplayOn = settings.carplayEnabled && !netRules.hold.active
+  const carplayOnRef = useRef(carplayOn)
+  carplayOnRef.current = carplayOn
+  const ready = settingsLoaded && netRulesLoaded
   // The settings CarPlay was last started with: what is on the dongle now, not what is saved.
   const [started, setStarted] = useState<StartSettings | null>(null)
 
@@ -324,7 +334,7 @@ function App() {
       const found = !!(await findDevice())
       // A ?view= page is a second copy for a screenshot (nav.ts uiFromQuery): it must never take the dongle
       // from the kiosk (2026-11-02: one did, and the dongle reset under the running CarPlay).
-      const run = found && settingsRef.current.carplayEnabled && !SCREENSHOT_VIEW
+      const run = found && carplayOnRef.current && !SCREENSHOT_VIEW
       const state = `${found}/${run}`
       if (state === devicePresentRef.current) return // no change -- don't touch the status
       devicePresentRef.current = state
@@ -336,7 +346,7 @@ function App() {
         carplayWorker.postMessage({ type: 'start', payload: { config: buildConfig(s) } })
       } else {
         carplayWorker.postMessage({ type: 'stop' })
-        setStatus(found ? 'CarPlay is switched off (Settings › CarPlay)' : 'Dongle not connected', 'warn')
+        setStatus(found ? (settingsRef.current.carplayEnabled ? 'CarPlay is paused (handbrake on, at a network that stops it)' : 'CarPlay is switched off (Settings › CarPlay)') : 'Dongle not connected', 'warn')
       }
     },
     [carplayWorker, setStatus, clearStatus],
@@ -349,8 +359,8 @@ function App() {
   // on a short, predictable cadence so a real disconnect is never worse-case-bound by that OS
   // event's own latency.
   useEffect(() => {
-    if (!settingsLoaded) return // start the dongle with the saved settings, not the defaults
-    if (!settings.carplayEnabled) return // CarPlay off: the dongle is never started, so nothing to look for
+    if (!ready) return // start the dongle with the saved settings (and knowing whether it is held off), not the defaults
+    if (!carplayOn) return // CarPlay off or held off: the dongle is never started, so nothing to look for
     navigator.usb.onconnect = async () => {
       checkDevice()
     }
@@ -362,14 +372,15 @@ function App() {
     checkDevice()
     const pollId = setInterval(checkDevice, POLL_INTERVAL_MS)
     return () => clearInterval(pollId)
-  }, [carplayWorker, checkDevice, settingsLoaded, settings.carplayEnabled])
+  }, [carplayWorker, checkDevice, ready, carplayOn])
 
-  const carplayEnabledAtLoad = useRef<boolean | null>(null)
+  // Switching CarPlay on or off (the setting or the hold) reloads the page, as Reload CarPlay does.
+  const carplayOnAtLoad = useRef<boolean | null>(null)
   useEffect(() => {
-    if (!settingsLoaded) return
-    if (carplayEnabledAtLoad.current === null) carplayEnabledAtLoad.current = settings.carplayEnabled
-    else if (settings.carplayEnabled !== carplayEnabledAtLoad.current) window.location.reload()
-  }, [settings.carplayEnabled, settingsLoaded])
+    if (!ready) return
+    if (carplayOnAtLoad.current === null) carplayOnAtLoad.current = carplayOn
+    else if (carplayOn !== carplayOnAtLoad.current) window.location.reload()
+  }, [carplayOn, ready])
 
   const sendTouchEvent = useCarplayTouch(carplayWorker, DISPLAY_WIDTH, DISPLAY_HEIGHT)
 
@@ -378,6 +389,7 @@ function App() {
   const reloadCarplay = useCallback(() => window.location.reload(), []) // same recovery as a failed start
   const toggleWebRef = useRef<() => void>(() => {})
   const refreshNetworkRef = useRef<() => void>(() => {})
+  const [pinFixedKnown, setPinFixedKnown] = useState<boolean | null>(null) // from useWebAdmin, polled further down
   const headUnit = useHeadUnit({
     plugged: isPlugged,
     settings,
@@ -386,6 +398,7 @@ function App() {
     reloadCarplay,
     onNetworkChanged: () => refreshNetworkRef.current(),
     toggleWebAdmin: () => toggleWebRef.current(),
+    pinFixed: pinFixedKnown,
   })
 
   // Night mode also changes while CarPlay runs, so it is sent as a command, not only at start.
@@ -421,6 +434,9 @@ function App() {
   const optionsPageOpen = settingsOpen && headUnit.ui.tab.settings === 'options'
   const { web, toggle: toggleWeb } = useWebAdmin(optionsPageOpen ? 3000 : null)
   toggleWebRef.current = toggleWeb
+  useEffect(() => {
+    if (web) setPinFixedKnown(web.pinFixed)
+  }, [web])
 
   const isLoading = !isPlugged
   const streamWidth = started?.carplayWidth ?? settings.carplayWidth // what the dongle renders now, not what is saved
@@ -443,6 +459,8 @@ function App() {
         vehicle={vehicle}
         network={network}
         web={web}
+        netRules={netRules}
+        pinNotice={headUnit.pinNotice}
         netBusy={headUnit.netBusy}
         holding={headUnit.holding}
         power={headUnit.power}
