@@ -3118,6 +3118,10 @@ by `s660-netrules.js` (required by `s660-api.js`, optional like `s660-can.js`):
   no idle time-out, and goes off when the unit leaves the network if it was started that way. Switched off by hand on
   that network, it stays off until the unit leaves. After three PIN lockouts it stays off, auto-on included, until it
   is switched on at the unit or over SSH.
+- **Do not connect to VPN while on this network** (added the same day). The chosen WireGuard profile stays down on that
+  network even with "Connect when: any link", so the unit never tunnels back into the home LAN it is already on.
+  Tested live with a dummy profile on "always": up on the home Wi-Fi with the rule off, down within one 3 s check with
+  it on.
 
 ### 46.3 Fixed web PIN
 

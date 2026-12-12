@@ -33,5 +33,9 @@ test('vpn: up only on the phone tethering unless asked for always', () => {
   assert.strictEqual(vpnWanted(vpn, { tether: false, wifi: true, ethernet: false }), false)
   assert.strictEqual(vpnWanted({ ...vpn, when: 'always' }, { tether: false, wifi: true, ethernet: false }), true)
   assert.strictEqual(vpnWanted({ ...vpn, when: 'always' }, { tether: false, wifi: false, ethernet: false }), false)
+  // a network marked "Do not connect to VPN": down on it, even with "always"; tethering alone still connects
+  assert.strictEqual(vpnWanted({ ...vpn, when: 'always' }, { tether: false, wifi: true, ethernet: false }, true), false)
+  assert.strictEqual(vpnWanted(vpn, { tether: true, wifi: true, ethernet: false }, true), false)
+  assert.strictEqual(vpnWanted(vpn, { tether: true, wifi: false, ethernet: false }, true), true)
   assert.strictEqual(vpnWanted({ active: null, when: 'always' }, { tether: true, wifi: true, ethernet: true }), false)
 })

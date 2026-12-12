@@ -76,6 +76,7 @@ const LABELS = {
 const WIFI_RULE_LABELS = {
   stopCarplay: ['Stop CarPlay while connected to this network', 'only while the handbrake is on; releasing it starts CarPlay'],
   webServer: ['Always enable web server while connected to this network', 'on port 8080, no idle time-out'],
+  noVpn: ['Do not connect to VPN while on this network', 'so the unit never tunnels back into the network it is on'],
 }
 const VALUE_LABELS = { normal: 'Normal', low: 'Low (two clicks make one step)', true: 'On', false: 'Off', c: '°C', f: '°F', rhd: 'Right', lhd: 'Left', '5ghz': '5 GHz', '2.4ghz': '2.4 GHz', '24h': '24-hour', '12h': '12-hour', fill: 'Fill screen', exact: 'True shape (bar on the left)', off: 'Off', listen: 'Listen only', engine: 'Listen + engine data (sends requests)',
   admiralGray: 'Admiral Gray Metallic', carnivalYellow2: 'Carnival Yellow 2', flameRed: 'Flame Red', starWhite: 'Premium Star White Pearl',
@@ -537,7 +538,7 @@ ${chart(S, 4, 'Lateral G', 'g, + = turning left', { col2: 5, label2: 'longitudin
     return seen
   }
 
-  // The two per-network toggles (s660-netrules.js). Each box saves as soon as it changes.
+  // The per-network toggles (s660-netrules.js). Each box saves as soon as it changes.
   const rulesForm = (name, rule) =>
     !netRules
       ? ''
@@ -836,8 +837,8 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
       const name = f.get('name') || ''
       if (!(await savedWifi()).some(c => c.name === name)) return redirect(res, '/wifi', 'No such saved network.')
       const rules = netRules.readRules()
-      const rule = { stopCarplay: f.get('stopCarplay') === '1', webServer: f.get('webServer') === '1' }
-      if (rule.stopCarplay || rule.webServer) rules.wifi[name] = rule
+      const rule = Object.fromEntries(Object.keys(WIFI_RULE_LABELS).map(k => [k, f.get(k) === '1']))
+      if (Object.values(rule).some(Boolean)) rules.wifi[name] = rule
       else delete rules.wifi[name]
       netRules.writeRules(rules)
       netRules.service.poke()

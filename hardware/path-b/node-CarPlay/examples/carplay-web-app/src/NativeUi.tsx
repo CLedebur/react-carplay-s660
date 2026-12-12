@@ -267,7 +267,7 @@ const VIA_LABEL = { wifi: 'Wi-Fi', bluetooth: 'your phone (Bluetooth)', ethernet
 
 const ruleLabel = (r: NetRules) => {
   if (!r.wifi) return '--'
-  const on = [r.rule?.stopCarplay && (r.hold.active ? 'CarPlay paused' : 'CarPlay stops with handbrake'), r.rule?.webServer && 'web interface on'].filter(Boolean)
+  const on = [r.rule?.stopCarplay && (r.hold.active ? 'CarPlay paused' : 'CarPlay stops with handbrake'), r.rule?.webServer && 'web interface on', r.rule?.noVpn && 'no VPN'].filter(Boolean)
   return on.length ? on.join(' · ') : 'nothing special'
 }
 const vpnLabel = (r: NetRules) => {

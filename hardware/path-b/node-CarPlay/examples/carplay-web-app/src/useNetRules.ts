@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 export interface NetRules {
   hold: { active: boolean; network: string | null }
   wifi: string | null
-  rule: { stopCarplay: boolean; webServer: boolean } | null
+  rule: { stopCarplay: boolean; webServer: boolean; noVpn?: boolean } | null
   vpn: { name: string | null; up: boolean; wanted: boolean; error: string | null; when: 'tether' | 'always' } | null
 }
 

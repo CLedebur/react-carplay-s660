@@ -115,7 +115,7 @@ The stack (BUILD_NOTES §8.5; the retired/shelved alternatives are §32 and §27
   on the screen until a fixed PIN is set (knob: Settings > Options > Web interface PIN; forgotten: `s660-web pin`).
   Per Wi-Fi network, "Stop CarPlay while connected to this network" holds CarPlay off while the handbrake is on
   (never saved: the same off as the setting, ending by itself). One WireGuard profile (NetworkManager) can be
-  chosen; it connects on the phone's Bluetooth tethering (§46).
+  chosen; it connects on the phone's Bluetooth tethering (§46), never on a network marked "Do not connect to VPN".
 - **Networking:** Wi-Fi first; the phone's Bluetooth tethering is the fallback (`s660-uplink`). An idle
   iPhone Wi-Fi hotspot disappears from scans after a few minutes, so do not plan on it. Saved networks and
   the Bluetooth bond live on `/persist` (bind mounts).

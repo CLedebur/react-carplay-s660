@@ -7,6 +7,8 @@
 //                dongle (an underground garage has no mobile signal). Releasing the handbrake starts it again.
 //   webServer    "Always enable web server while connected to this network": the web interface stays on (no idle
 //                time-out) while the unit is on that network, and goes off again when it leaves.
+//   noVpn        "Do not connect to VPN while on this network": the chosen VPN stays down on it, whatever "Connect
+//                when" says, so the unit never tunnels back into the network it is already on (home).
 //
 // WireGuard: NetworkManager's own WireGuard profiles (made on the web interface's VPN page). At most one is chosen,
 // and it is brought up when the unit is online through the phone's Bluetooth tethering (or, if asked, through
@@ -46,7 +48,7 @@ const readRules = () => {
   } catch {}
   if (saved && typeof saved.wifi === 'object' && saved.wifi) {
     for (const [name, v] of Object.entries(saved.wifi)) {
-      if (v && typeof v === 'object') r.wifi[name] = { stopCarplay: v.stopCarplay === true, webServer: v.webServer === true }
+      if (v && typeof v === 'object') r.wifi[name] = { stopCarplay: v.stopCarplay === true, webServer: v.webServer === true, noVpn: v.noVpn === true }
     }
   }
   if (saved && saved.vpn && typeof saved.vpn === 'object') {
@@ -70,9 +72,10 @@ const holdStep = (prev, { wifiName, stopCarplay, handbrake, now }) => {
   return { since, active: now - since >= HOLD_AFTER_MS, network: wifiName }
 }
 
-// Should the chosen VPN be up? `links` is what is connected now.
-const vpnWanted = (vpn, { tether, wifi, ethernet }) => {
+// Should the chosen VPN be up? `links` is what is connected now; `noVpn` is the Wi-Fi network's own rule.
+const vpnWanted = (vpn, { tether, wifi, ethernet }, noVpn = false) => {
   if (!vpn.active) return false
+  if (wifi && noVpn) return false
   if (vpn.when === 'always') return tether || wifi || ethernet
   return tether
 }
@@ -104,7 +107,7 @@ const createNetRules = ({ vehicle, webAdmin, nmRows }) => {
         ethernet: active.some(([, type]) => type === '802-3-ethernet'),
       }
       const rules = readRules()
-      const rule = (wifiName && rules.wifi[wifiName]) || { stopCarplay: false, webServer: false }
+      const rule = (wifiName && rules.wifi[wifiName]) || { stopCarplay: false, webServer: false, noVpn: false }
 
       const snap = vehicle ? vehicle.snapshot() : null
       const handbrake = snap && snap.live ? snap.handbrake : null
@@ -114,7 +117,7 @@ const createNetRules = ({ vehicle, webAdmin, nmRows }) => {
 
       if (webAdmin) webAdmin.setAuto(rule.webServer ? wifiName : null)
 
-      await applyVpn(rules.vpn, active)
+      await applyVpn(rules.vpn, active, rule.noVpn)
     } catch (err) {
       console.error(`s660-netrules: ${err.message}`)
     } finally {
@@ -122,8 +125,8 @@ const createNetRules = ({ vehicle, webAdmin, nmRows }) => {
     }
   }
 
-  const applyVpn = async (vpn, active) => {
-    const want = vpnWanted(vpn, links)
+  const applyVpn = async (vpn, active, noVpn) => {
+    const want = vpnWanted(vpn, links, noVpn)
     const upNow = active.filter(([, type]) => type === 'wireguard').map(([name]) => name)
     // Anything up that is not the chosen one, or the chosen one when it is not wanted, goes down.
     for (const name of upNow) {
@@ -160,12 +163,16 @@ const createNetRules = ({ vehicle, webAdmin, nmRows }) => {
     setTimeout(tick, 50)
   }
 
-  const status = () => ({
-    hold: { active: hold.active, network: hold.active ? hold.network : null },
-    wifi: wifiName,
-    rule: wifiName ? readRules().wifi[wifiName] || null : null,
-    vpn: { name: vpnState.name, up: vpnState.up, wanted: vpnWanted(readRules().vpn, links), error: vpnState.error, when: readRules().vpn.when },
-  })
+  const status = () => {
+    const rules = readRules()
+    const rule = wifiName ? rules.wifi[wifiName] || null : null
+    return {
+      hold: { active: hold.active, network: hold.active ? hold.network : null },
+      wifi: wifiName,
+      rule,
+      vpn: { name: vpnState.name, up: vpnState.up, wanted: vpnWanted(rules.vpn, links, !!(rule && rule.noVpn)), error: vpnState.error, when: rules.vpn.when },
+    }
+  }
 
   return { start, poke, status, wireguardProfiles }
 }
