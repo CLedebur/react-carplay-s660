@@ -86,6 +86,64 @@ const VALUE_LABELS = { normal: 'Normal', low: 'Low (two clicks make one step)', 
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
+// ---- WireGuard profile editing (VPN page). NetworkManager keeps a profile as a keyfile; editing shows it again as a
+// wg-quick .conf, with the secret keys replaced by KEPT so they never reach the page, and puts them back on save.
+const KEPT = '(unchanged)'
+const parseKeyfile = text => {
+  const out = {}
+  let sec = null
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trim()
+    const h = /^\[(.+)\]$/.exec(line)
+    if (h) out[(sec = h[1])] = out[h[1]] || {}
+    else if (sec && line && !line.startsWith('#') && line.includes('=')) out[sec][line.slice(0, line.indexOf('='))] = line.slice(line.indexOf('=') + 1)
+  }
+  return out
+}
+const list = v => (v || '').split(/[;,]/).map(x => x.trim()).filter(Boolean)
+const keyfileToConf = text => {
+  const k = parseKeyfile(text)
+  const wg = k.wireguard || {}
+  const v4 = k.ipv4 || {}
+  const v6 = k.ipv6 || {}
+  const addrs = [v4, v6].flatMap(s => Object.keys(s).filter(x => /^address\d+$/.test(x)).sort().map(x => s[x].split(',')[0]))
+  const dns = [...list(v4.dns), ...list(v6.dns)]
+  const lines = ['[Interface]', `PrivateKey = ${KEPT}`]
+  if (addrs.length) lines.push(`Address = ${addrs.join(', ')}`)
+  if (dns.length) lines.push(`DNS = ${dns.join(', ')}`)
+  if (wg['listen-port']) lines.push(`ListenPort = ${wg['listen-port']}`)
+  if (wg.mtu && wg.mtu !== '0') lines.push(`MTU = ${wg.mtu}`)
+  for (const sec of Object.keys(k).filter(x => x.startsWith('wireguard-peer.'))) {
+    const peer = k[sec]
+    lines.push('', '[Peer]', `PublicKey = ${sec.slice('wireguard-peer.'.length)}`)
+    if (peer['preshared-key']) lines.push(`PresharedKey = ${KEPT}`)
+    if (peer.endpoint) lines.push(`Endpoint = ${peer.endpoint}`)
+    const allowed = list(peer['allowed-ips'])
+    if (allowed.length) lines.push(`AllowedIPs = ${allowed.join(', ')}`)
+    if (peer['persistent-keepalive']) lines.push(`PersistentKeepalive = ${peer['persistent-keepalive']}`)
+  }
+  return lines.join('\n') + '\n'
+}
+// Puts the kept keys back: PrivateKey from the profile, and each PresharedKey from the peer with the same PublicKey.
+// Returns the .conf text, or { error } when a KEPT key has nothing to come from.
+const restoreKept = (conf, keyfileText) => {
+  const k = parseKeyfile(keyfileText)
+  let peerKey = null
+  const out = []
+  for (const line of String(conf).replace(/\r\n/g, '\n').split('\n')) {
+    if (/^\s*\[/.test(line)) peerKey = null
+    const m = /^\s*(\w+)\s*=\s*(.*?)\s*$/.exec(line)
+    if (m && m[1].toLowerCase() === 'publickey') peerKey = m[2]
+    if (m && m[2] === KEPT) {
+      const key = m[1].toLowerCase()
+      const real = key === 'privatekey' ? (k.wireguard || {})['private-key'] : key === 'presharedkey' ? peerKey && (k[`wireguard-peer.${peerKey}`] || {})['preshared-key'] : null
+      if (!real) return { error: `${m[1]} says ${KEPT}, but the profile has no such key${key === 'presharedkey' ? ' for that peer' : ''}. Paste the key itself.` }
+      out.push(`${m[1]} = ${real}`)
+    } else out.push(line)
+  }
+  return out.join('\n')
+}
+
 const run = (cmd, args, timeout = 8000) =>
   new Promise(resolve =>
     execFile(cmd, args, { timeout, maxBuffer: 1 << 20 }, (err, out, errOut) =>
@@ -624,6 +682,7 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
     const details = await Promise.all(
       profiles.map(p => run('nmcli', ['-t', '-f', 'ipv4.addresses,ipv4.dns', 'con', 'show', 'id', p.name]).then(r => nmRows(r.out))),
     )
+    const confs = await Promise.all(profiles.map(p => readKeyfile(p.name)))
     const rows = profiles
       .map((p, i) => {
         const chosen = vpn.active === p.name
@@ -631,7 +690,10 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
         const tag = p.up ? '<span class="tag ok">● connected</span>' : chosen ? '<span class="tag">chosen · waiting for its connection</span>' : ''
         return `<li class="net"><div class="top"><b>${esc(p.name)}</b>${tag}</div><span class="dim">Address ${esc(field('ipv4.addresses'))} · DNS ${esc(field('ipv4.dns'))}</span><div class="acts">
 ${chosen ? '' : `<form data-ajax method="post" action="/vpn/use">${hidden('name', p.name)}<button>Use this one</button></form>`}
-<form data-ajax data-confirm="Delete ${esc(p.name)}? Its keys are deleted with it." method="post" action="/vpn/delete">${hidden('name', p.name)}<button class="danger">Delete</button></form></div></li>`
+<form data-ajax data-confirm="Delete ${esc(p.name)}? Its keys are deleted with it." method="post" action="/vpn/delete">${hidden('name', p.name)}<button class="danger">Delete</button></form></div>
+<details><summary>Edit</summary><form data-ajax method="post" action="/vpn/edit">${hidden('name', p.name)}<p class="dim">The keys are not shown: leave ${KEPT} to keep them, or paste new ones.</p>
+<textarea name="conf" rows="12" required spellcheck="false" autocomplete="off" style="width:100%;font:14px ui-monospace,monospace;padding:8px;background:var(--bg);color:var(--fg);border:2px solid var(--line);border-radius:6px">${esc(confs[i] === null ? '' : keyfileToConf(confs[i]))}</textarea>
+<p><button>Save changes</button></p></form></details></li>`
       })
       .join('')
     const headline = !vpn.active
@@ -659,14 +721,23 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
   }
 
   // A pasted wg-quick file, imported by NetworkManager. The profile is named wg-<name> (also its interface name).
-  const importVpn = async (name, conf) => {
-    if (!/^[A-Za-z0-9_-]{1,12}$/.test(name)) return 'A name is 1 to 12 letters, digits, - or _.'
+  const confProblem = conf => {
     if (!/^\s*\[Interface\]/im.test(conf) || !/^\s*PrivateKey\s*=/im.test(conf) || !/^\s*\[Peer\]/im.test(conf) || !/^\s*Endpoint\s*=/im.test(conf))
       return 'That does not look like a WireGuard configuration: it needs [Interface] with a PrivateKey, and a [Peer] with an Endpoint.'
     if (/^\s*(PreUp|PostUp|PreDown|PostDown|SaveConfig)\s*=/im.test(conf)) return 'Remove the PreUp / PostUp / PreDown / PostDown / SaveConfig lines: they are wg-quick scripts and are not used.'
+    return null
+  }
+  const importVpn = async (name, conf) => {
+    if (!/^[A-Za-z0-9_-]{1,12}$/.test(name)) return 'A name is 1 to 12 letters, digits, - or _.'
+    const bad = confProblem(conf)
+    if (bad) return bad
     const id = `wg-${name}`
     const existing = nmRows((await run('nmcli', ['-t', '-f', 'NAME', 'con', 'show'])).out).map(r => r[0])
     if (existing.includes(id)) return `A profile named ${id} already exists. Delete it first.`
+    return nmImport(id, conf)
+  }
+  // NetworkManager names the profile (and its interface) after the file; it is left off and down.
+  const nmImport = async (id, conf) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's660-wg-'))
     const file = path.join(dir, `${id}.conf`)
     try {
@@ -679,6 +750,35 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
     // s660-netrules.js decides when it runs, never NetworkManager on its own.
     await run('sudo', ['-n', 'nmcli', 'con', 'mod', 'id', id, 'connection.autoconnect', 'no'])
     await run('sudo', ['-n', 'nmcli', 'con', 'down', 'id', id]) // import starts it
+    return null
+  }
+
+  // An existing profile's keyfile (root-only, so read with sudo), or null.
+  const readKeyfile = async id => {
+    const row = nmRows((await run('nmcli', ['-t', '-f', 'NAME,TYPE,FILENAME', 'con', 'show'])).out).find(([n, t]) => n === id && t === 'wireguard')
+    if (!row || !row[2]) return null
+    const r = await run('sudo', ['-n', 'cat', row.slice(2).join(':')])
+    return r.ok ? r.out : null
+  }
+  // Edit = replace, without a moment where neither exists: the new one is imported under a temporary name (which
+  // also proves NetworkManager accepts it), then the old one is deleted and the new one takes its name.
+  const replaceVpn = async (id, conf) => {
+    const keyfile = await readKeyfile(id)
+    if (keyfile === null) return 'No such profile.'
+    const full = restoreKept(conf, keyfile)
+    if (typeof full !== 'string') return full.error
+    const bad = confProblem(full)
+    if (bad) return bad
+    const tmp = `wg-tmp${crypto.randomBytes(3).toString('hex')}`
+    const err = await nmImport(tmp, full)
+    if (err) return err
+    const del = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', id], 15000)
+    if (!del.ok) {
+      await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', tmp], 15000)
+      return `The old profile could not be replaced: ${del.err.split('\n').pop()}`
+    }
+    const mod = await run('sudo', ['-n', 'nmcli', 'con', 'mod', 'id', tmp, 'connection.id', id, 'connection.interface-name', id], 15000)
+    if (!mod.ok) return `Saved as ${tmp}, but it could not be renamed to ${id}: ${mod.err.split('\n').pop()}`
     return null
   }
 
@@ -889,6 +989,14 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
       netRules.service.poke()
       return redirect(res, '/vpn', first ? `Saved ${id}. It is your only profile, so it is the VPN now.` : `Saved ${id}. Press "Use this one" to choose it.`)
     }
+    if (path === '/vpn/edit' && post) {
+      const f = await readForm(req, 16384)
+      const name = f.get('name') || ''
+      const err = await replaceVpn(name, f.get('conf') || '')
+      if (err) return redirect(res, '/vpn', err)
+      netRules.service.poke() // if it is the chosen one and wanted, it comes back up with the new settings
+      return redirect(res, '/vpn', `Saved the changes to ${name}.`)
+    }
     if (path === '/vpn/use' && post) {
       const name = (await readForm(req)).get('name') || ''
       if (name && !(await netRules.service.wireguardProfiles()).some(p => p.name === name)) return redirect(res, '/vpn', 'No such profile.')
@@ -946,7 +1054,7 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
   return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
 }
 
-module.exports = { createWebAdmin, PORT, pinIsFixed }
+module.exports = { createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
 
 // `node web-admin.js set-pin` (the PIN on stdin) and `node web-admin.js clear-pin`: s660-web pin, over SSH, for a
 // forgotten PIN. Being logged in to the unit is the proof here, as the screen is for the knob.

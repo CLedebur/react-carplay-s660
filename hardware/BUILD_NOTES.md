@@ -3150,6 +3150,13 @@ NetworkManager connections, which already live on `/persist/nm-connections` (bin
   box, and its file name into Name if that is empty. Nothing is uploaded until Save profile, so it goes through the
   same checks as a paste.
 
+- **Edit a profile** (added the same day): each profile on the VPN page has an Edit box showing it as a wg-quick
+  .conf, rebuilt from NetworkManager's keyfile. The private and preshared keys are shown as `(unchanged)` and never
+  reach the page; on save they are put back (a preshared key by its peer's PublicKey). Saving imports the new version
+  under a temporary `wg-tmpXXXXXX` name first (so NetworkManager has accepted it before anything is removed), then
+  deletes the old one and renames the new one to its name. Tested live with a dummy profile (`web-admin.test.js`
+  covers the conversion).
+
 ### 46.5 Not yet verified in the car
 
 The handbrake hold is unit-tested (`node --test hardware/path-b/s660-netrules.test.js`) but not yet run with the
