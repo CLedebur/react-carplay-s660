@@ -194,6 +194,21 @@ input,select,button{font:inherit;padding:10px 12px;border:2px solid var(--line);
 input[type=text],input[type=password],input[type=number],select{width:100%}
 button{cursor:pointer;font-weight:700;border-color:var(--fg)}button.danger{border-color:var(--bad);color:var(--bad)}
 .msg{border:2px solid var(--accent);padding:8px 12px;margin:10px 0}.ok{color:var(--ok)}.bad{color:var(--bad)}.dim{color:var(--dim)}
+.guide>summary{padding:8px 12px;font-size:19px}.guide .lead{font-size:19px}.guide li{margin:6px 0}.guide ol ol,.guide ol ul,.guide .note ul,.guide .note ol{margin:6px 0}
+code{font:15px ui-monospace,monospace;background:rgba(127,127,127,.18);padding:1px 5px;border-radius:4px}
+.guide .plan{border:2px dashed var(--line);border-radius:8px;padding:8px 14px;margin:10px 0}.guide .plan ol{margin:4px 0;columns:2;column-gap:28px}
+.guide .step{border-left:4px solid var(--accent);padding:2px 0 6px 14px;margin:26px 0}
+.guide .step h3{display:flex;align-items:center;gap:10px;font-size:21px;margin:4px 0 8px}
+.guide .n{flex:none;display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:var(--bg);font-size:18px}
+.guide .why{border-radius:6px;padding:8px 12px;background:rgba(127,127,127,.13);margin:6px 0 10px}
+.crumb{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 6px;padding:1px 8px;border:1px solid var(--line);border-radius:999px;white-space:nowrap}.crumb i{font-style:normal;color:var(--dim)}
+.guide .note{border-left:4px solid var(--ok);border-radius:6px;padding:8px 12px;margin:10px 0;background:rgba(127,127,127,.08)}.guide .note.warn{border-left-color:var(--bad)}
+.guide .blk{border:2px solid var(--line);border-radius:8px;margin:10px 0;overflow:hidden}.guide .blk pre{margin:0;border:0;white-space:pre;font-size:14px}
+.guide .bh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;font-weight:700;font-size:15px}
+.guide .cmd{border-color:var(--accent)}.guide .cmd .bh{background:var(--accent);color:var(--bg)}.guide .file .bh{background:rgba(127,127,127,.2)}
+.guide .cp{padding:3px 12px;font-size:14px;border-radius:999px}
+.guide .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}.guide .opt{border:2px solid var(--line);border-radius:8px;padding:4px 12px}.guide .opt h4{margin:8px 0 2px;font-size:18px}
+.guide details.more{margin:10px 0}.guide details.more>summary{padding:6px 10px;font-weight:400}
 pre{background:#111;color:#ddd;padding:10px;overflow:auto;font-size:13px;line-height:1.35;border:1px solid var(--line)}
 form.inline{display:inline}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 ul.nets{list-style:none;margin:0;padding:0}li.net{border:2px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
@@ -337,7 +352,7 @@ let currentAccent = () => null // set by createWebAdmin from the saved settings
 
 const page = (title, body, { nav = true, wide = false, fill = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · S660</title><style>${CSS}${accentCss(currentAccent())}</style></head><body${fill ? ' class="fill"' : ''}>
-<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
+<header><b>S660 head unit</b>${nav ? '<a href="/">Status</a><a href="/vehicle">Vehicle</a><a href="/drives">Drives</a><a href="/settings">Settings</a><a href="/wifi">Wi-Fi</a><a href="/vpn">VPN</a><a href="/ha">Home Assistant</a><a href="/logs">Logs</a><a href="/diag">Diagnostics</a><a href="/power">Power</a><a href="/logout">Log out</a>' : ''}</header>
 <main${wide ? ' class="wide"' : ''}>${body}</main><script>${CLIENT_JS}</script></body></html>`
 
 const createWebAdmin = deps => {
@@ -350,6 +365,7 @@ const createWebAdmin = deps => {
     }
   }
   let netRules = deps.netRules || null // s660-netrules.js: the module (rules file) and the running service
+  let homeAssistant = deps.homeAssistant || null // s660-ha.js: { mod, service, gate }, or null when not installed
   let server = null
   let pin = null // the single-use PIN, used only while no fixed PIN is set
   let lastActivity = 0
@@ -403,7 +419,7 @@ const createWebAdmin = deps => {
     pin = newPin()
     lastActivity = Date.now()
     server = http.createServer((req, res) => {
-      route(req, res).catch(err => send(res, 500, page('Error', `<h1>Something broke</h1><p class="bad">Please try again.</p>`)))
+      route(req, res).catch(err => (console.error('web-admin:', err), send(res, 500, page('Error', `<h1>Something broke</h1><p class="bad">Please try again.</p>`))))
     })
     server.on('error', () => stop()) // e.g. the port is taken: stay off rather than half on
     // One person on a phone needs a handful of connections; this stops a flood from starving the kiosk's own server.
@@ -763,6 +779,232 @@ ${isActive ? '' : `<form data-ajax data-confirm="Delete ${esc(name)}?" method="p
     )
   }
 
+  // The whole setup, start to finish, on the page itself: the person doing it is often not the one who wrote the code.
+  // House rules for this text: say why before how; a command to paste and a file's contents never look alike
+  // (each block is labelled, with a Copy button); every menu path is written as Settings › A › B, as Home Assistant
+  // shows it (checked on 2026.12).
+  const HA_REPO = 'https://github.com/CLedebur/react-carplay-s660/tree/main/hardware/ha'
+  const HA_ACL = `user addons
+topic readwrite #
+
+user homeassistant
+topic readwrite #
+
+user s660
+topic write s660/#
+topic write homeassistant/+/s660/#
+topic read s660/cmd/ack/#
+topic read s660/backfill/ack`
+  const HA_ACL_CMD = `mkdir -p /share/mosquitto
+cat > /share/mosquitto/acl.conf <<'END'
+acl_file /share/mosquitto/accesscontrollist
+END
+cat > /share/mosquitto/accesscontrollist <<'END'
+${HA_ACL}
+END
+echo "Done. These two files are ready:" && ls -l /share/mosquitto`
+  const HA_INSTALL_CMD = `D=/config; [ -f /homeassistant/configuration.yaml ] && D=/homeassistant
+cd /tmp && rm -rf react-carplay-s660-main
+curl -fsSL https://github.com/CLedebur/react-carplay-s660/archive/refs/heads/main.tar.gz | tar xz
+mkdir -p "$D/custom_components" && rm -rf "$D/custom_components/s660"
+cp -r react-carplay-s660-main/hardware/ha/custom_components/s660 "$D/custom_components/"
+rm -rf react-carplay-s660-main
+echo "Installed in $D/custom_components/s660:" && ls "$D/custom_components/s660"`
+  const HA_AUTOMATION = `alias: S660 shortcut 1 - open garage
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: device          # keep the trigger the editor made for you
+    domain: mqtt
+    device_id: (filled in by the editor)
+    type: button_long_press
+    subtype: button_1
+    discovery_id: (filled in by the editor)
+conditions:
+  # Only act on a press from the last 30 seconds
+  - condition: template
+    value_template: >
+      {{ trigger.payload_json is defined
+         and trigger.payload_json.id is string
+         and ((now().timestamp() * 1000) - (trigger.payload_json.ts | float(0))) | abs < 30000 }}
+actions:
+  # 1. Do the thing (change this to whatever you want)
+  - action: cover.open_cover
+    target:
+      entity_id: cover.garage_door
+  # 2. Tell the car it worked (keep this last)
+  - action: mqtt.publish
+    data:
+      topic: "s660/cmd/ack/{{ trigger.payload_json.id }}"
+      payload: '{"ok":true}'`
+  const crumb = (...parts) => `<span class="crumb">${parts.map(p => `<b>${p}</b>`).join('<i>›</i>')}</span>`
+  const block = (kind, title, text) =>
+    `<div class="blk ${kind}"><div class="bh"><span>${title}</span><button type="button" class="cp" onclick="haCopy(this)">Copy</button></div><pre>${esc(text)}</pre></div>`
+  const paste = text => block('cmd', 'Paste this into the terminal, then press Enter', text)
+  const fileBlock = (name, text) => block('file', `What goes inside <code>${name}</code>`, text)
+  const why = t => `<p class="why"><b>Why?</b> ${t}</p>`
+  const note = (kind, t) => `<div class="note ${kind}">${t}</div>`
+  const step = (n, title, body) => `<section class="step"><h3><span class="n">${n}</span>${title}</h3>${body}</section>`
+  const haGuide = (c, configured) => `<details class="card guide"${configured ? '' : ' open'}><summary>Step-by-step setup</summary>
+<p class="lead">This connects the car to your Home Assistant. Set aside about half an hour. Work from top to bottom: each step builds on the one before.</p>
+<div class="plan"><b>The plan</b><ol>
+<li>Give the car its own MQTT login</li><li>Lock that login down to the car's own topics</li><li>Pick how the car reaches home (Cloudflare or WireGuard)</li>
+<li>Install the small S660 integration (for drive history)</li><li>Fill in this page</li><li>Check that it's talking</li><li>Make your three shortcuts</li><li>Try it in the car</li></ol></div>
+${note('tip', `<b>Before you start</b>, make sure Home Assistant has:<ul>
+<li>the <b>Mosquitto broker</b> app, installed and running. Find it in ${crumb('Settings', 'Apps', 'Install app')}. (Older versions call apps "add-ons".)</li>
+<li>the <b>MQTT</b> integration. Once Mosquitto runs, Home Assistant offers it at the top of ${crumb('Settings', 'Devices &amp; services')}: select it and submit.</li>
+<li>a terminal app, for example <b>Advanced SSH &amp; Web Terminal</b> (also in ${crumb('Settings', 'Apps', 'Install app')}). You'll paste two commands into it.</li></ul>`)}
+
+${step(1, "Give the car its own MQTT login", `
+${why('The car needs a user name and password to talk to the broker. It gets its own, so you can cut it off later without touching anything else.')}
+<ol><li>Go to ${crumb('Settings', 'Apps', 'Mosquitto broker')} and open the <b>Configuration</b> tab.</li>
+<li>In the <b>Options</b> card, under <b>Logins</b>, select <b>Add</b>. A small window opens:
+<ul><li><b>username</b>: <code>s660</code></li><li><b>password</b>: something long and random. Keep it handy: you'll type it on this page in step 5.</li><li><b>password_pre_hashed</b>: leave it off.</li></ul>
+Select <b>Add</b>.</li>
+<li>Lower in the same card, open <b>Customize</b>. Switch <b>active</b> on, and leave <b>folder</b> as <code>mosquitto</code>. (This tells Mosquitto to read the rules you'll make in step 2.)</li>
+<li>Select <b>Save</b> at the bottom of the Options card. Don't restart yet: step 2 finishes the job first.</li></ol>
+${note('warn', `<b>Don't use a Home Assistant user for the car</b>, even though Mosquitto's own docs suggest one. A Home Assistant user can also sign in to Home Assistant and control every device in your house. The app login you just made can only talk MQTT. (The names <code>homeassistant</code> and <code>addons</code> are taken, too.)`)}`)}
+
+${step(2, "Lock the login down to the car's own topics", `
+${why(`Right now the <code>s660</code> login could read and send <i>any</i> MQTT message, including ones that switch lights or locks. An access list (ACL) limits it to the car's own topics. Then, if the car is ever stolen, the login is worth almost nothing.`)}
+<ol><li>Open the terminal: ${crumb('Settings', 'Apps', 'Advanced SSH &amp; Web Terminal')} › <b>Open Web UI</b>.</li>
+<li>Copy the whole block below, paste it into the terminal, and press <b>Enter</b>. It makes two small files in the <code>/share/mosquitto</code> folder. You don't need to type or edit anything.
+${paste(HA_ACL_CMD)}</li>
+<li>The terminal should answer with <i>Done</i> and list <code>acl.conf</code> and <code>accesscontrollist</code>.</li>
+<li>Restart Mosquitto so it reads them: ${crumb('Settings', 'Apps', 'Mosquitto broker')} › <b>Info</b> tab › <b>Restart</b>.</li>
+<li>Open its <b>Log</b> tab and check for red error lines.</li></ol>
+${note('warn', `<b>Use other MQTT gadgets?</b> (Zigbee2MQTT, ESPHome, Frigate and so on.) Once this list exists, any login that isn't in it gets nothing. Add a block for each of their logins to <code>accesscontrollist</code>, for example <code>user zigbee2mqtt</code> and <code>topic readwrite #</code> on the next line. Then restart Mosquitto again. If you only have the car, ignore this.`)}
+<details class="more"><summary>Rather make the files by hand? Here's what's in them</summary>
+<p>Use the File editor or Samba share instead of the command above. Make the folder <code>mosquitto</code> inside <code>share</code>, and in it these two files:</p>
+${fileBlock('/share/mosquitto/acl.conf', 'acl_file /share/mosquitto/accesscontrollist')}
+${fileBlock('/share/mosquitto/accesscontrollist', HA_ACL)}
+<p class="dim">The <code>addons</code> and <code>homeassistant</code> blocks must stay: Home Assistant itself uses those two logins.</p></details>`)}
+
+${step(3, 'Pick how the car reaches home', `
+${why('On the road the car is on the phone\'s tethering or some other Wi-Fi, not your home network. It needs a way back to the broker. Pick <b>one</b> option.')}
+<div class="opts"><div class="opt"><h4>Option A · Cloudflare Tunnel</h4><p class="dim">Works on any connection, no VPN. Best if you already use Cloudflare.</p><ol>
+<li>In the <b>Cloudflare Zero Trust</b> dashboard, open your tunnel (under <b>Networks</b>). Add a public hostname (newer dashboards call it a <i>published application route</i>), for example <code>mqtt.example.org</code>:
+<ul><li>Service type: <b>HTTP</b></li><li>URL: <code>core-mosquitto:1884</code> if the <b>Cloudflared</b> app runs in Home Assistant, otherwise <code>(Home Assistant's address):1884</code>. 1884 is the broker's WebSocket port.</li></ul></li>
+<li>Under <b>Access › Service credentials › Service Tokens</b>, create a token called <code>s660-car</code>. <b>Copy the Client ID and Client Secret right away</b>: Cloudflare only shows the secret once. Note the expiry date too.</li>
+<li>Under <b>Access › Applications</b>, add a <b>Self-hosted</b> application for that hostname, with exactly one policy: Action <b>Service Auth</b>, Include <b>Service Token</b> = <code>s660-car</code>. Add no other policy: a login page would block the car.</li>
+<li>In step 5, choose <b>Through Cloudflare Tunnel</b> and use <code>wss://mqtt.example.org</code>.</li></ol></div>
+<div class="opt"><h4>Option B · WireGuard</h4><p class="dim">No Cloudflare. The car goes through your own VPN.</p><ol>
+<li>On this unit's <a href="/vpn">VPN</a> page, add your WireGuard profile and choose it. Its <code>AllowedIPs</code> must include Home Assistant's address, for example <code>192.168.1.0/24</code>.</li>
+<li>By default the VPN only connects on the phone's tethering. To reach home from other Wi-Fi too, choose <b>On any connection (Wi-Fi too)</b>.</li>
+<li>At home the car reaches the broker directly. On the <a href="/wifi">Wi-Fi</a> page you can mark your home network <b>Do not connect to VPN while on this network</b>.</li>
+<li>In step 5, choose <b>Directly</b> and use <code>mqtt://(Home Assistant's address):1883</code>, for example <code>mqtt://192.168.1.10:1883</code>.</li></ol>
+${note('tip', '<code>mqtt://</code> isn\'t encrypted on its own. That\'s fine inside WireGuard or on your home network. Don\'t point a plain <code>mqtt://</code> address across the open internet.')}</div></div>`)}
+
+${step(4, 'Install the S660 integration (drive history)', `
+${why('When the car has no signal, it saves what it measured. This small integration lets Home Assistant fill those gaps in its history once the car is back online. The live data and the shortcuts work without it, but the gaps stay.')}
+<ol><li>In the same terminal as step 2, paste this and press <b>Enter</b>. It downloads the integration from <a href="${HA_REPO}">the project on GitHub</a> and puts it in Home Assistant's <code>custom_components</code> folder.
+${paste(HA_INSTALL_CMD)}</li>
+<li>It should finish with a list of files, including <code>__init__.py</code> and <code>manifest.json</code>.</li>
+<li>Restart Home Assistant: ${crumb('Settings', 'Tools')} › <b>YAML</b> tab › <b>Restart</b>. Give it a minute.</li>
+<li>Add it: ${crumb('Settings', 'Devices &amp; services')} › <b>Add integration</b> › search <b>S660 head unit</b> › add it. There's nothing to fill in.</li></ol>
+<details class="more"><summary>Rather copy it by hand?</summary><p>Copy the folder <code>hardware/ha/custom_components/s660</code> from <a href="${HA_REPO}">the project</a> into <code>config/custom_components/</code> on Home Assistant (Samba share or File editor). Then restart and add it as above.</p></details>`)}
+
+${step(5, 'Fill in this page', `
+${why("Now the car gets the details from steps 1 and 3. Everything is saved on this unit, and the passwords never show on this page again.")}
+<ol><li>Scroll down to the form under this guide.</li>
+<li>Tick <b>Connect to Home Assistant</b>.</li>
+<li>Choose your option from step 3. Fill in the <b>Address</b>, the user name <code>s660</code>, and the password from step 1.</li>
+<li>Cloudflare only: the <b>Client ID</b>, <b>Client secret</b> and <b>Expires on</b> date. This page warns you a month before the token runs out.</li>
+<li>Give the three shortcuts short names, like <i>Garage</i>. These are the names you'll see in the car.</li>
+<li>Select <b>Save and connect</b>. Wait a few seconds and reload this page.</li></ol>`)}
+
+${step(6, "Check that it's talking", `
+${why('Better to find a typo now than in the car.')}
+<ol><li>The box at the top of this page says <span class="ok">● connected</span>. If it shows an error instead, the message usually names the problem: a wrong password, or an address it can't reach.</li>
+<li>In Home Assistant, ${crumb('Settings', 'Devices &amp; services', 'MQTT')}: a device called <b>S660</b> appears, with coolant, outside temperature, fuel, odometer and engine running. Values show up when the ignition is on.</li>
+<li>After your next drive, ${crumb('Settings', 'Tools', 'Statistics')} lists <code>s660:</code> statistics, and this page says <i>Drive history: all sent</i>.</li></ol>`)}
+
+${step(7, 'Make your three shortcuts', `
+${why("Each shortcut in the car just says <i>shortcut 1 was held</i>. What it does is up to you: one automation per shortcut.")}
+<ol><li>${crumb('Settings', 'Automations &amp; scenes')} › <b>Create automation</b> › <b>Create new automation</b>.</li>
+<li><b>Add trigger</b> › <b>Device</b> › <b>S660</b> › <b>S660 shortcut 1 pressed</b> (or 2, or 3).</li>
+<li>Open the <b>⋮</b> menu (top right) › <b>Edit in YAML</b>. Keep the <code>triggers:</code> part the editor wrote, and copy the rest from this example. Change the first action to whatever you want the shortcut to do.
+${block('file', 'Example automation (YAML)', HA_AUTOMATION)}</li>
+<li>Save. Then do the same for shortcuts 2 and 3.</li></ol>
+${note('tip', `<b>Two parts must stay</b> in every shortcut automation:<ul><li><b>The 30-second check.</b> A press that arrives late (stuck in a dead zone, say) is ignored, so the garage never opens an hour after you drove off.</li><li><b>The reply to the car</b> (the last action). It's how the car knows it worked. Without it the car shows <i>HA didn't confirm</i>, even when the action ran.</li></ul>`)}`)}
+
+${step(8, 'Try it in the car', `
+<ol><li>Start the engine. Have your phone with you, with <b>Personal Hotspot</b> on: the car checks for it over Bluetooth.</li>
+<li><b>Hold Mode</b> to open the switcher, then turn the knob <b>anticlockwise</b> up into the shortcut row.</li>
+<li><b>Push and hold</b> the knob on a shortcut for 3 seconds. The button fills from left to right. Let go early to cancel.</li>
+<li><span class="ok">Sent ✓</span> means Home Assistant did it. <i>No connection · not sent</i> means nothing was sent, and nothing will be sent later either.</li>
+<li>A lock on the shortcuts means the engine is off or the phone wasn't found. Push it and type your fixed PIN instead.</li></ol>`)}
+
+${note('warn', `<b>If the car is ever stolen</b>
+<ol><li>Mosquitto: change the <code>s660</code> password (${crumb('Settings', 'Apps', 'Mosquitto broker')} › Configuration), save, and restart the app. That kicks the car off at once.</li>
+<li>Cloudflare users: revoke the <code>s660-car</code> service token as well.</li>
+<li>That's it. The car never had a Home Assistant login, so nothing else needs changing.</li></ol>`)}
+</details>`
+
+  // ---- Home Assistant (s660-ha.js, BUILD_NOTES §48). Set up only here, never with the knob: the settings are long.
+  // A fixed PIN is required first: it is the shortcuts' fallback unlock, and a single-use PIN is shown on the screen,
+  // where anyone in the car could read it.
+  const haPage = async (url, req) => {
+    if (!homeAssistant) return page('Home Assistant', '<h1>Home Assistant</h1><p class="bad">Home Assistant is not installed on this unit (s660-ha.js, or its mqtt package: run npm ci in ~/carplay-kiosk).</p>')
+    if (!pinIsFixed()) {
+      return page(
+        'Home Assistant',
+        `${flash(url)}<h1>Home Assistant</h1>
+<div class="card focus"><b>First, set a fixed PIN.</b><p>The shortcuts unlock by themselves only when the engine is running <b>and</b> your phone is here. When either is missing (a lost or flat phone), the fixed PIN unlocks them. The web interface uses the same PIN from now on.</p></div>
+<form method="post" action="/ha/pin" class="card">
+<label for="p1">New PIN <span class="dim">(6 digits)</span></label><input id="p1" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
+<label for="p2">The same PIN again</label><input id="p2" name="again" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password">
+<p><button>Save PIN</button></p></form>`,
+      )
+    }
+    const c = homeAssistant.mod.readConfig()
+    const st = homeAssistant.service.status()
+    const g = homeAssistant.gate.state()
+    const cf = c.route === 'cloudflare'
+    const days = cf && c.cfExpires ? Math.floor((Date.parse(`${c.cfExpires}T00:00:00Z`) - Date.now()) / 86400000) : null
+    const expiry =
+      days === null ? '' : days < 0 ? '<p class="bad">The Cloudflare service token has expired: the unit cannot reach Home Assistant. Make a new one.</p>' : days <= 30 ? `<p class="bad">The Cloudflare service token expires in ${days} day${days === 1 ? '' : 's'}. Make a new one before then.</p>` : ''
+    const conn = !st.configured
+      ? 'Not set up yet.'
+      : st.connected
+        ? '<span class="ok">● connected</span>'
+        : `<span class="bad">not connected</span>${st.lastError ? `: ${esc(st.lastError)}` : ''} (it keeps trying every 10 s)`
+    const yes = (v, t, f) => (v ? `<span class="ok">${t}</span>` : `<span class="dim">${f}</span>`)
+    const phone = (await network()).bluetoothProfile
+    const input = (id, label, value, extra = '') =>
+      `<label for="${id}">${label}</label><input id="${id}" name="${id}"${/type=/.test(extra) ? '' : ' type="text"'} value="${esc(value)}" autocomplete="off" autocapitalize="off" ${extra}>`
+    return page(
+      'Home Assistant',
+      `${flash(url)}<h1>Home Assistant</h1>
+<div class="card focus">${conn}${expiry}
+${st.configured && !cf && !st.encrypted ? '<p class="dim">The address is not encrypted (mqtt:// or ws://): use it only over WireGuard or on your home network.</p>' : ''}
+${st.backfill ? `<p>Drive history: ${st.backfill.pendingHours ? `${st.backfill.pendingHours} hour${st.backfill.pendingHours === 1 ? '' : 's'} waiting to send` : 'all sent'}${st.backfill.lastError ? ` · <span class="bad">Home Assistant refused the last batch: ${esc(st.backfill.lastError)}</span>` : ''}</p>` : ''}
+<p>Shortcuts: ${g.unlocked ? '<span class="ok">unlocked</span>' : 'locked'} · engine ${yes(g.engine, 'running', 'not running')} · phone ${yes(g.phone, 'here', 'not checked or not found')}${g.pinUnlocked ? ' · unlocked with the PIN' : ''}${g.pinBlocked ? ' · <span class="bad">PIN blocked after too many wrong tries (unlocks again with engine + phone)</span>' : ''}</p></div>
+${haGuide(c, st.configured)}
+<form method="post" action="/ha/save" class="card">
+<label class="inline"><input type="checkbox" name="enabled" value="1"${c.enabled ? ' checked' : ''}> Connect to Home Assistant</label>
+<h2>How the car reaches the broker</h2>
+<label class="inline"><input type="radio" name="route" value="cloudflare"${cf ? ' checked' : ''} onchange="haRoute()"> Through Cloudflare Tunnel <span class="dim">(any connection, no VPN; step 4, way A)</span></label>
+<label class="inline"><input type="radio" name="route" value="direct"${cf ? '' : ' checked'} onchange="haRoute()"> Directly: over WireGuard or on the home network <span class="dim">(step 4, way B)</span></label>
+<h2>MQTT broker</h2>
+${input('url', 'Address <span class="dim" id="urlhint"></span>', c.url, 'placeholder="wss://mqtt.example.org" pattern="(mqtts?|wss?)://.+"')}
+${input('username', 'User name <span class="dim">(the broker user for the car, for example s660)</span>', c.username)}
+${input('password', 'Password', c.password ? KEPT : '', 'type="password"')}
+<div id="cfbox"${cf ? '' : ' hidden'}><h2>Cloudflare Access service token</h2>
+${input('cfId', 'Client ID <span class="dim">(ends in .access)</span>', c.cfId)}
+${input('cfSecret', 'Client secret', c.cfSecret ? KEPT : '', 'type="password"')}
+${input('cfExpires', 'Expires on', c.cfExpires || '', 'type="date"')}</div>
+<h2>Shortcuts</h2>
+<p class="dim">The names shown in the switcher (hold Mode). What each one does is an automation in Home Assistant.</p>
+${[0, 1, 2].map(i => input(`label${i + 1}`, `Shortcut ${i + 1}`, c.labels[i], 'maxlength="24"')).join('')}
+<p><button>Save and connect</button> <span class="dim">The password and secret are sent to the unit: save them over your home Wi-Fi, not a public network.</span></p></form>
+<script>function haCopy(b){var t=b.closest('.blk').querySelector('pre').textContent,a=document.createElement('textarea'),ok=false;a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{ok=document.execCommand('copy')}catch(e){}a.remove();if(!ok&&navigator.clipboard)navigator.clipboard.writeText(t);b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},2000)}
+function haRoute(){var cf=document.querySelector('input[name=route][value=cloudflare]').checked;document.getElementById('cfbox').hidden=!cf;var u=document.getElementById('url');u.placeholder=cf?'wss://mqtt.example.org':'mqtt://192.168.1.10:1883';document.getElementById('urlhint').textContent=cf?'(wss://, your Cloudflare hostname)':'(mqtt://, mqtts://, ws:// or wss://, Home Assistant’s address)'}haRoute()</script>
+<h2>Your phone</h2>
+<p>${phone ? `The phone that counts is the one set up for Bluetooth tethering: <b>${esc(phone)}</b>.` : '<span class="bad">No phone is set up for Bluetooth tethering, so the shortcuts unlock only with the PIN.</span>'} Opening the switcher checks for it over Bluetooth (it needs Personal Hotspot on).</p>`,
+    )
+  }
+
   // ---- WireGuard (NetworkManager profiles; s660-netrules.js brings the chosen one up and down)
   const VPN_WHEN_LABELS = { tether: "Only through the phone's Bluetooth tethering (on a drive)", always: 'On any connection (Wi-Fi too)' }
   const vpnPage = async url => {
@@ -1118,6 +1360,43 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
       const r = await run('sudo', ['-n', 'nmcli', 'con', 'delete', 'id', name])
       return redirect(res, '/vpn', r.ok ? `Deleted ${name}.` : 'Could not delete that profile.')
     }
+    if (path === '/ha' && !post) return send(res, 200, await haPage(url, req))
+    if (path.startsWith('/ha/') && post && !homeAssistant) return redirect(res, '/ha', 'Home Assistant is not installed on this unit.')
+    if (path === '/ha/pin' && post) {
+      const f = await readForm(req)
+      if (pinIsFixed()) return redirect(res, '/ha', 'A fixed PIN is already set. Change it on the unit (Settings > Options) or with s660-web pin.')
+      const pinNew = f.get('pin') || ''
+      if (!PIN_RE.test(pinNew)) return redirect(res, '/ha', 'A PIN is 6 digits.')
+      if (pinNew !== f.get('again')) return redirect(res, '/ha', 'The two PINs did not match.')
+      setFixedPin(pinNew)
+      // Everyone else logs in again with the new PIN; this session stays.
+      const mine = cookieToken(req)
+      for (const t of [...sessions.keys()]) if (t !== mine) sessions.delete(t)
+      return redirect(res, '/ha', 'PIN saved. Use it to log in to the web interface from now on.')
+    }
+    if (path === '/ha/save' && post) {
+      if (!pinIsFixed()) return redirect(res, '/ha', 'Set a fixed PIN first.')
+      const f = await readForm(req, 8192)
+      const cfExpires = f.get('cfExpires') || null
+      if (cfExpires && !/^\d{4}-\d\d-\d\d$/.test(cfExpires)) return redirect(res, '/ha', 'The expiry date is not a date.')
+      try {
+        homeAssistant.mod.writeConfig({
+          enabled: f.get('enabled') === '1',
+          url: (f.get('url') || '').trim(),
+          username: (f.get('username') || '').trim(),
+          password: f.get('password') === KEPT ? undefined : f.get('password') || undefined,
+          route: f.get('route') === 'direct' ? 'direct' : 'cloudflare',
+          cfId: (f.get('cfId') || '').trim(),
+          cfSecret: f.get('cfSecret') === KEPT ? undefined : f.get('cfSecret') || undefined,
+          cfExpires,
+          labels: [1, 2, 3].map(i => f.get(`label${i}`) || ''),
+        })
+      } catch (err) {
+        return redirect(res, '/ha', String(err.message || err))
+      }
+      homeAssistant.service.reload()
+      return redirect(res, '/ha', 'Saved. Connecting… reload this page in a few seconds to see if it worked.')
+    }
     if (path === '/logs' && !post) return send(res, 200, await logsPage(url))
     if (path === '/diag' && !post) return send(res, 200, await diagPage())
     if (path === '/power') {
@@ -1142,8 +1421,12 @@ ${vpn.active ? `<form data-ajax method="post" action="/vpn/use">${hidden('name',
   const setNetRules = n => {
     netRules = n
   }
+  // { mod: require('./s660-ha'), service: createHomeAssistant(), gate: createGate() }, from s660-api.js
+  const setHomeAssistant = h => {
+    homeAssistant = h
+  }
 
-  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules }
+  return { status, enable, disable, toggle, setAuto, checkPin, changePin, setNetRules, setHomeAssistant }
 }
 
 module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, restoreKept, KEPT }
@@ -1153,6 +1436,16 @@ module.exports = { accentCss, createWebAdmin, PORT, pinIsFixed, keyfileToConf, r
 if (require.main === module) {
   const cmd = process.argv[2]
   if (cmd === 'clear-pin') {
+    // Home Assistant needs the fixed PIN (its shortcuts' fallback unlock): refuse rather than quietly weaken it.
+    let haOn = false
+    try {
+      haOn = require('./s660-ha').readConfig().enabled
+    } catch {}
+    if (haOn) {
+      console.error('Home Assistant is set up, and it needs a fixed PIN. Set a new one with: s660-web pin')
+      console.error('(To go back to a single-use PIN, first untick "Connect to Home Assistant" on the web page.)')
+      process.exit(1)
+    }
     clearFixedPin()
     console.log('Fixed PIN removed: the web interface is back to a single-use PIN shown on the screen.')
   } else if (cmd === 'set-pin') {

@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "S660 head unit",
+        "description": "Imports drive statistics that the car sends on the MQTT topic s660/backfill. The MQTT integration must be set up first."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "The S660 integration is already set up."
+    }
+  }
+}

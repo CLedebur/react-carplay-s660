@@ -10,6 +10,10 @@ import {
   pinChecked,
   pinSaved,
   startPin,
+  startHaPin,
+  haPinChecked,
+  haShortcutOf,
+  HaView,
   UiState,
 } from './nav'
 
@@ -241,4 +245,54 @@ test('pin entry: Change PIN is the last row of Options', () => {
   const ui: UiState = { ...openPanel('settings'), focus: 'webPin', tab: { ...openPanel('settings').tab, settings: 'options' } }
   expect(focusRing(ui).slice(-2)).toEqual(['webAdmin', 'webPin'])
   expect(nativeKey(ui, 'knobPush').openPin).toBe(true)
+})
+
+// ---- Home Assistant shortcuts (BUILD_NOTES §48)
+const haOn: HaView = { shown: true, unlocked: true, pinAvailable: true }
+const haLocked: HaView = { shown: true, unlocked: false, pinAvailable: true }
+
+test('ha: no row until Home Assistant is set up', () => {
+  expect(focusRing(openSwitcher(initialUi))).toEqual(['sw:carplay', 'sw:vehicle', 'sw:settings'])
+  expect(focusRing(openSwitcher(initialUi), haOn)).toEqual(['sw:ha1', 'sw:ha2', 'sw:ha3', 'sw:carplay', 'sw:vehicle', 'sw:settings'])
+})
+
+test('ha: the switcher opens on CarPlay; anticlockwise goes up into the row', () => {
+  let ui = openSwitcher(initialUi)
+  expect(ui.focus).toBe('sw:carplay')
+  ui = nativeKey(ui, 'knobCcw', undefined, haOn).ui
+  expect(ui.focus).toBe('sw:ha3')
+  ui = nativeKey(ui, 'knobCcw', undefined, haOn).ui
+  expect(ui.focus).toBe('sw:ha2')
+})
+
+test('ha: unlocked, a push starts the 3 s hold', () => {
+  const ui = { ...openSwitcher(initialUi), focus: 'sw:ha2' as const }
+  expect(nativeKey(ui, 'knobPush', undefined, haOn).hold).toBe('ha2')
+  expect(haShortcutOf('ha2')).toBe(2)
+  expect(haShortcutOf('restart')).toBe(null)
+})
+
+test('ha: locked, a push opens the PIN entry over everything; BACK returns to the shortcut', () => {
+  const ui = { ...openSwitcher(initialUi), focus: 'sw:ha1' as const }
+  const r = nativeKey(ui, 'knobPush', undefined, haLocked)
+  expect(r.hold).toBeUndefined()
+  expect(r.ui).toMatchObject({ switcher: false, pin: { purpose: 'ha', shortcut: 1, stage: 'current' } })
+  expect(isCarplayView(r.ui, true)).toBe(false) // the knob is not CarPlay's while the PIN is up
+  expect(nativeKey(r.ui, 'back').ui).toMatchObject({ pin: null, switcher: true, focus: 'sw:ha1' })
+})
+
+test('ha: locked with no PIN to use, a push does nothing', () => {
+  const ui = { ...openSwitcher(initialUi), focus: 'sw:ha1' as const }
+  expect(nativeKey(ui, 'knobPush', undefined, { ...haLocked, pinAvailable: false })).toEqual({ ui })
+})
+
+test('ha: six digits ask the unit; its answer unlocks or starts again', () => {
+  let ui: UiState = { ...initialUi, pin: startHaPin(3) }
+  let r = nativeKey(ui, 'knobPush')
+  for (let i = 0; i < 5; i++) r = nativeKey(r.ui, 'knobPush')
+  expect(r.haUnlock).toBe('000000')
+  expect(r.ui.pin?.stage).toBe('busy')
+  ui = haPinChecked(r.ui, null)
+  expect(ui).toMatchObject({ pin: null, switcher: true, focus: 'sw:ha3' })
+  expect(haPinChecked(r.ui, 'Wrong PIN.').pin).toMatchObject({ purpose: 'ha', shortcut: 3, error: 'Wrong PIN.' })
 })

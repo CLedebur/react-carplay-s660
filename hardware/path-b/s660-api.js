@@ -13,6 +13,10 @@
 //   GET  /api/netrules         what the per-network rules are doing: CarPlay held off (handbrake), the VPN (s660-netrules.js)
 //   POST /api/power            {"action":"restart"|"shutdown"}  -- needs the x-s660-ui header
 //   GET  /api/vehicle          decoded CAN data for the Vehicle panel (s660-can.js; listen-only)
+//   GET  /api/ha               Home Assistant: connected, shortcut labels, and the unlock gate (s660-ha.js)
+//   POST /api/ha/probe         the switcher opened: check for the phone now -- needs the x-s660-ui header
+//   POST /api/ha/unlock        {"pin":"123456"}: unlock the shortcuts with the fixed PIN -- needs the x-s660-ui header
+//   POST /api/ha/press         {"n":1..3}: a shortcut was held for 3 s -> {"result"} -- needs the x-s660-ui header
 //
 // The web interface (web-admin.js) shows the same vehicle data and the drive history (s660-drives.js).
 //
@@ -40,6 +44,15 @@ try {
   netRulesMod = require('./s660-netrules')
 } catch (err) {
   console.error(`s660-api: no network rules (${err.message})`)
+}
+// Home Assistant is optional too: without s660-ha.js or its `mqtt` package the switcher has no shortcut row.
+let haMod = null
+try {
+  haMod = require('./s660-ha')
+  require.resolve('mqtt')
+} catch (err) {
+  haMod = null
+  console.error(`s660-api: no Home Assistant (${err.message})`)
 }
 // The drive history for the web interface is optional too.
 let createDrives = null
@@ -382,13 +395,49 @@ const writeSettings = patch => {
 // The built-in web interface (web-admin.js): off until the unit's own screen turns it on.
 // The Vehicle panel's data: the bus, the recorder's engine poll and the battery.
 const vehicleData = () => ({ ...(vehicle ? vehicle.snapshot() : { live: false }), ...engineData(driveLogState(), Date.now() / 1000), ...battery() })
-const drives = createDrives ? createDrives({ recordingFile: () => driveLogState()?.file || null }) : null
+// keep: a drive summary whose hours Home Assistant has not got yet outlives its log (s660-ha.js, set further down).
+let keepForHa = () => false
+const drives = createDrives ? createDrives({ recordingFile: () => driveLogState()?.file || null, keep: name => keepForHa(name) }) : null
 if (drives) drives.background() // finished drives are summarised without waiting for the Drives page
 const webAdmin = createWebAdmin({ stats, network, readSettings, writeSettings, SETTINGS, nmRows, vehicleData, drives })
 const netRules = netRulesMod ? netRulesMod.createNetRules({ vehicle, webAdmin, nmRows }) : null
 if (netRules) {
   webAdmin.setNetRules({ readRules: netRulesMod.readRules, writeRules: netRulesMod.writeRules, VPN_WHEN: netRulesMod.VPN_WHEN, service: netRules })
   netRules.start()
+}
+
+// Home Assistant (BUILD_NOTES §48). The phone check uses the tethering profile, which NetworkManager ties to the
+// bonded phone's address and which only connects with the pairing key.
+const btLinkUp = async () =>
+  nmRows(await run('nmcli', ['-t', '-f', 'TYPE,STATE', 'dev'])).some(([type, state]) => type === 'bt' && state === 'connected')
+const wifiLinkUp = async () =>
+  nmRows(await run('nmcli', ['-t', '-f', 'TYPE,STATE', 'dev'])).some(([type, state]) => type === 'wifi' && state === 'connected')
+const phoneLink = {
+  isUp: btLinkUp,
+  up: connectBluetooth,
+  // Only take the probe's link down when Wi-Fi is there: otherwise it has become the unit's way online.
+  down: async () => {
+    if (!(await wifiLinkUp())) return
+    const profile = (await savedConnections()).find(c => c.type === 'bluetooth')
+    if (profile) await run('sudo', ['-n', 'nmcli', 'con', 'down', 'id', profile.name], 15000)
+    internetCache.at = 0
+  },
+}
+const ha = haMod ? haMod.createHomeAssistant({ vehicle, drives }) : null
+if (ha) keepForHa = name => ha.keepDrive(name)
+const gate = haMod
+  ? haMod.createGate({ vehicle, phoneLink, checkPin: pin => webAdmin.checkPin(pin), pinFixed: () => webAdmin.status().pinFixed })
+  : null
+if (ha) {
+  ha.start()
+  gate.start()
+  webAdmin.setHomeAssistant({ mod: haMod, service: ha, gate })
+}
+
+const uiOnly = (req, res) => {
+  if (req.headers['x-s660-ui'] === '1') return true
+  sendJson(res, 403, { error: 'missing x-s660-ui header' })
+  return false
 }
 
 // Returns true when it handled the request.
@@ -510,6 +559,46 @@ const handle = (req, res) => {
     return true
   }
 
+  if (url === '/api/ha' && req.method === 'GET') {
+    if (!ha) {
+      sendJson(res, 200, { installed: false, configured: false })
+      return true
+    }
+    // The gate reads the CAN bus, so it is only worked out once Home Assistant is set up.
+    const st = ha.status()
+    sendJson(res, 200, { installed: true, ...st, gate: st.configured ? gate.state() : null })
+    return true
+  }
+
+  if (url.startsWith('/api/ha/') && req.method === 'POST') {
+    if (!uiOnly(req, res)) return true
+    if (!ha) {
+      sendJson(res, 404, { error: 'Home Assistant is not installed on this unit' })
+      return true
+    }
+    if (url === '/api/ha/probe') {
+      gate.probe() // runs on; the page sees the result in GET /api/ha
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+    readBody(req)
+      .then(async body => {
+        const b = JSON.parse(body || '{}')
+        if (url === '/api/ha/unlock') return sendJson(res, 200, gate.unlockWithPin(String(b.pin ?? '')))
+        if (url === '/api/ha/press') {
+          const n = Number(b.n)
+          // The page shows the shortcuts as locked, but the decision is made again here.
+          if (!gate.allowed()) return sendJson(res, 403, { result: 'locked' })
+          const result = await ha.sendCommand(n)
+          gate.noteResult(n, result)
+          return sendJson(res, 200, { result })
+        }
+        sendJson(res, 404, { error: 'not found' })
+      })
+      .catch(err => sendJson(res, 400, { error: String(err.message || err) }))
+    return true
+  }
+
   if (url === '/api/power' && req.method === 'POST') {
     // A custom header makes a cross-origin page need a CORS preflight, which this server never grants.
     if (req.headers['x-s660-ui'] !== '1') {
@@ -534,4 +623,4 @@ const handle = (req, res) => {
   return true
 }
 
-module.exports = { handle, stats, network }
+module.exports = { handle, stats, network, ha }

@@ -3234,3 +3234,96 @@ Replaying the recording (`knobFilter.test.ts`) drops exactly the three strays ab
 cannot tell from a deliberate click.
 
 Not yet judged in the car.
+
+## 48. 2026-12-12 — Home Assistant: car data and three shortcuts, over MQTT only
+
+### 48.1 Design: the car holds no Home Assistant token
+
+- **MQTT only.** An HA long-lived token cannot be limited to some entities, and back-dated statistics need an
+  **admin** one (`recorder/import_statistics` is `@websocket_api.require_admin` in HA's source). With a token on the
+  NVMe, a stolen unit would control the house. The car instead has an MQTT login that the Mosquitto ACL limits to
+  `s660/#` and its discovery topics. A stolen login can publish car data and the three "shortcut pressed" messages,
+  nothing else.
+- **Transport:** MQTT over secure WebSockets (`wss://mqtt.ledebur.pt`) through Cloudflare Tunnel to the Mosquitto
+  add-on's WebSocket listener (port 1884). A Cloudflare Access **service token** goes in the
+  `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers (checked against the real `mqtt` package). It works on any
+  uplink, with no WireGuard. Revoking the service token cuts the car off at once.
+- **One npm package:** `mqtt` 5.17.0, pinned in `hardware/path-b/package.json`. The Pi runs Node 20 (no built-in
+  WebSocket client). It is the first package of the kiosk server files.
+
+- **Cloudflare is optional (added the same day).** The web page offers two routes (`route` in `ha.json`):
+  *Through Cloudflare Tunnel* (`wss://` only, service token required) or *Directly*, over the WireGuard tunnel of
+  §46 or on the home network (`mqtt://`, `mqtts://`, `ws://` or `wss://`, no Cloudflare headers). A file without
+  `route` reads as Cloudflare. The page warns when a direct address is not encrypted. It does **not** hold a plain
+  `mqtt://` connection back until the VPN is up: the login can only publish under `s660/#` (the ACL), and someone would
+  need a broker at the same private address on the network the car is on to catch it. Revisit if that changes.
+- **The web page carries the whole setup** as numbered steps (a "Step-by-step setup" box, open until HA is set up):
+  Mosquitto login, ACL, Cloudflare or WireGuard, the integration, this page, the checks, an automation example with
+  the time check and the ack, trying it in the car, and the stolen-unit steps.
+
+### 48.2 Files
+
+- `hardware/path-b/s660-ha.js` (the seventh kiosk server file, optional): connection, discovery (device "S660":
+  coolant, outside temperature, fuel, odometer, engine running; three device triggers `button_long_press` /
+  `button_1..3`), live state (on change, at most every 10 s), shortcut commands, the unlock gate, and the backfill.
+  Settings in `/persist/ui/ha.json` (mode 600).
+- `s660-api.js`: `GET /api/ha`, `POST /api/ha/probe|unlock|press` (localhost only, `x-s660-ui` header).
+- `web-admin.js`: the **Home Assistant** page. Set up only here, never with the knob.
+- Web app: `useHomeAssistant.ts`, the switcher row in `NativeUi.tsx`, `nav.ts` (`sw:ha1..3`, `HaView`).
+- `hardware/ha/`: the HA custom integration (imports the backfill) and the README with the setup checklist, the
+  Mosquitto ACL, the Cloudflare steps, example automations, and the stolen-unit runbook.
+
+### 48.3 The shortcuts
+
+- A row of three above the switcher's panels, in smaller text. The switcher opens on CarPlay; turning
+  anticlockwise goes up into the row (Shortcut 3 first). Hidden until HA is set up.
+- **Hold the knob 3 s**: the button fills left to right like Reload CarPlay (the CSS fill now takes `--hold`).
+  Letting go early cancels. The result shows on the button for 4 s: Sent ✓, HA didn't confirm, No connection ·
+  not sent, and so on.
+- **Commands are never queued.** QoS 0 (with QoS 1 the client resends an unacknowledged message after a reconnect,
+  so a garage door could open minutes later) and `queueQoSZero: false`. Each carries `ts`; the HA automation ignores
+  a command more than 30 s off (`abs`, so a wrong car clock fails safe).
+
+### 48.4 The unlock gate (server side, `createGate` in `s660-ha.js`)
+
+Unlocked when the **engine is running** (fresh rpm ≥ 300) **and the phone is here**, or with the **fixed PIN**.
+- The phone is normally NOT connected to the Pi: checked live, `Connected: no` on Wi-Fi, because `s660-uplink` only
+  uses tethering when Wi-Fi is gone. So opening the switcher starts a **probe**: the tethering profile is brought up
+  (it only connects with the pairing key), counts for 2 minutes, and is taken down again if Wi-Fi is there. It needs
+  Personal Hotspot on.
+- Wireless CarPlay does **not** count as the phone: Carlinkit dongles take new pairings, so a CarPlay session does not
+  prove it is the owner's phone.
+- Both signals together stop a relay-attack thief (running engine, no phone).
+- **PIN:** HA setup on the web page requires a fixed PIN first; the web interface uses the same one. `s660-web pin
+  clear` is refused while HA is on. The PIN guard is on `/persist/ui/ha-pin-guard.json` (a fuse pull does not reset
+  it): 5 wrong lock it for a minute; 3 lockouts block the PIN until the next engine + phone unlock. A PIN unlock ends
+  at ignition off (the CAN bus goes quiet) or after 30 minutes.
+- The guards only stop someone sitting in the car. Against a stolen NVMe only the small rights of the MQTT login and
+  revoking the service token help.
+
+### 48.5 Backfill: a complete record despite dead zones
+
+MQTT cannot back-date (HA stamps a value when it arrives). So:
+- `s660-drives.js` summary **v4** adds `hourly` (UTC hours, clock-corrected): min/max/mean/n for coolant and outside
+  temperature, the last fuel and odometer value. `summaries()` reads every saved summary; `createDrives({ keep })`
+  stops prune from deleting one whose hours HA has not got.
+- `s660-ha.js` merges the hours of all summaries (two drives in one hour: weighted mean, the later last value),
+  fingerprints each hour, and sends the unsent ones oldest first to `s660/backfill` (QoS 1, a week of hours per
+  message). Only HA's `{"ok":true}` on `s660/backfill/ack` marks them sent (`/persist/ui/ha-sent.json`); the answer
+  sends the next batch at once. A summary worked out again changes its fingerprint and is sent again.
+- The HA integration imports them as **external statistics** `s660:coolant_temp`, `s660:outside_temp`,
+  `s660:fuel_level`, `s660:odometer` (hourly is HA's long-term resolution; the 1 s trace stays on the Drives page).
+  It accepts only `s660:*` ids.
+- Battery voltage is not in it: it is not in the broadcast decode. Add it when its source is decoded.
+
+### 48.6 Deploy
+
+Overlay off first (`mount | grep " / "`). Copy `s660-ha.js`, `package.json` and `package-lock.json` with the other
+kiosk files into `~/carplay-kiosk/`, run `npm ci --omit=dev` there, rebuild the web app, restart `carplay.service`.
+`provision.sh` does the same. Without `node_modules/mqtt` the kiosk runs on, with no HA row.
+
+### 48.7 Not yet verified
+
+Everything above is unit-tested (`node --test hardware/path-b/s660-ha.test.js`, `s660-drives.test.js`, the web
+app's `nav.test.ts`, `hardware/ha/tests`) and the web page was exercised locally. Not yet tried: the real broker
+through Cloudflare, the probe against the real iPhone, the row on the glass, and an HA import on a live system.

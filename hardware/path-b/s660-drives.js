@@ -18,7 +18,7 @@ const { decode, parseLine, dtcList, IDS } = require('./s660-can')
 const DRIVES_DIR = process.env.S660_DRIVES_DIR || '/persist/can/drives'
 const SUMMARY_DIR =
   process.env.S660_SUMMARY_DIR || (fs.existsSync('/persist/ui') ? '/persist/ui/drives' : path.join(os.homedir(), '.s660-drive-summaries'))
-const VERSION = 3 // bump when the summary changes, so old ones are worked out again (2: clock jumps removed, 3: the boot's clock log)
+const VERSION = 4 // bump when the summary changes, so old ones are worked out again (2: clock jumps removed, 3: the boot's clock log, 4: hourly)
 const NAME = /^(\d{4})-(\d\d)-(\d\d)-(\d\d)(\d\d)(\d\d)-[0-9a-f]{4}-(listen|engine)$/
 const STEP_MS = 200 // the stats look at the bus this often
 const SERIES_MS = 1000 // one trace point a second
@@ -37,6 +37,41 @@ const STALL_MOVING_MS = 2000
 // a recording made before the correction (one that ended before the Pi got online, say) is moved onto it as well.
 const JUMP_MS = 30 * 1000
 const BACK_MS = 2 * 1000 // an engine that stops within this long of the car moving stalled; a key-off comes later
+const HOUR_MS = 3600 * 1000
+const HOURLY_FIELDS = ['coolantC', 'outsideC'] // min, max, mean and count per hour
+const HOURLY_LAST = ['fuelPct', 'odometerKm'] // the hour's last value
+
+// The drive's values hour by hour (UTC), for Home Assistant's long-term statistics (s660-ha.js sends the hours it
+// missed). samples: [t, coolantC, outsideC, fuelPct, odometerKm] at each step, t on the clock with the jumps taken out;
+// offsetMs moves t onto the corrected clock, which is only known once the whole recording has been read.
+const hourlyBuckets = (samples, offsetMs) => {
+  const out = {}
+  for (const [t, ...vals] of samples) {
+    const key = new Date(Math.floor((t + offsetMs) / HOUR_MS) * HOUR_MS).toISOString().replace('.000Z', 'Z')
+    const h = (out[key] ??= {})
+    HOURLY_FIELDS.forEach((k, i) => {
+      const v = vals[i]
+      if (v === null) return
+      const b = (h[k] ??= { min: v, max: v, sum: 0, n: 0 })
+      b.min = Math.min(b.min, v)
+      b.max = Math.max(b.max, v)
+      b.sum += v
+      b.n++
+    })
+    HOURLY_LAST.forEach((k, i) => {
+      const v = vals[HOURLY_FIELDS.length + i]
+      if (v !== null) h[k] = v
+    })
+  }
+  for (const h of Object.values(out)) {
+    for (const k of HOURLY_FIELDS) {
+      if (!h[k]) continue
+      const { min, max, sum, n } = h[k]
+      h[k] = { min, max, mean: Math.round((sum / n) * 100) / 100, n }
+    }
+  }
+  return out
+}
 
 const WANTED = new Set(IDS)
 
@@ -50,6 +85,7 @@ const summariseLog = async logPath => {
     gearS: {}, events: { agile: 0, active: 0, abs: 0 }, stalls: 0,
   }
   const series = []
+  const samples = [] // for the hourly buckets
   let atm = null
   let vsaBits = null
   let nextStep = null
@@ -104,6 +140,9 @@ const summariseLog = async logPath => {
       s.fuelPct.end = v.fuelPct
     }
     if (v.outsideC !== null) s.outsideC ??= v.outsideC
+    if (v.coolantC !== null || v.outsideC !== null || v.fuelPct !== null || v.odometerKm !== null) {
+      samples.push([t, v.coolantC, v.outsideC, v.fuelPct, v.odometerKm])
+    }
     if (t >= nextPoint) {
       nextPoint = t + SERIES_MS
       const r = x => (x === null || x === undefined ? null : Math.round(x * 100) / 100)
@@ -158,6 +197,7 @@ const summariseLog = async logPath => {
     s.end += later
   }
   s.clockJumpS = Math.round((shift + later) / 1000)
+  s.hourly = hourlyBuckets(samples, shift + later)
   for (const k of ['distanceKm', 'movingS']) s[k] = Math.round(s[k] * 100) / 100
   for (const g in s.gearS) s.gearS[g] = Math.round(s.gearS[g])
   for (const k in s.max) if (typeof s.max[k] === 'number') s.max[k] = Math.round(s.max[k] * 100) / 100
@@ -234,7 +274,9 @@ const clockCorrection = (records, wallMs) => {
 // ---- the list and the cache, for web-admin.js
 const two = n => String(n).padStart(2, '0')
 const stamp = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`
-const createDrives = ({ recordingFile = () => null } = {}) => {
+// keep(name): a summary to hold on to after the recorder deletes its log (s660-ha.js: its hours are not in Home
+// Assistant yet). By default nothing extra is kept.
+const createDrives = ({ recordingFile = () => null, keep = () => false } = {}) => {
   let busy = null // the name being summarised
   const queue = []
   const failed = new Set() // logs whose summary failed: the background pass leaves them (a page visit still retries)
@@ -310,10 +352,14 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
     pump()
   }
 
-  // Drop the summaries of logs the recorder has since deleted (it keeps the newest 20 GB).
-  const prune = present => {
+  // Drop the summaries of logs the recorder has since deleted (it keeps the newest 20 GB). keep(name) says to hold on
+  // to one anyway: a drive whose hours have not been sent to Home Assistant yet, say. By default nothing extra is kept.
+  const prune = (present, keep = () => false) => {
     try {
-      for (const f of fs.readdirSync(SUMMARY_DIR)) if (f.endsWith('.json') && !present.has(f.slice(0, -5))) fs.unlinkSync(path.join(SUMMARY_DIR, f))
+      for (const f of fs.readdirSync(SUMMARY_DIR)) {
+        const name = f.slice(0, -5)
+        if (f.endsWith('.json') && !present.has(name) && !keep(name)) fs.unlinkSync(path.join(SUMMARY_DIR, f))
+      }
     } catch {}
   }
 
@@ -322,7 +368,7 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
   const backgroundPass = () => {
     const all = list()
     if (!all) return
-    prune(new Set(all.map(d => d.name)))
+    prune(new Set(all.map(d => d.name)), keep)
     const todo = all.filter(d => !d.recording && !d.summary && !failed.has(d.name)).map(d => d.name)
     if (todo.length) want(todo)
   }
@@ -340,7 +386,29 @@ const createDrives = ({ recordingFile = () => null } = {}) => {
 
   const get = name => (NAME.test(name) ? (list() || []).find(d => d.name === name) || null : null)
 
-  return { list, want, prune, get, background, backgroundPass, working: () => busy, waiting: () => queue.length }
+  // Every saved summary of this VERSION, whether its log is still there or not: s660-ha.js sends their hours to Home
+  // Assistant. (list() only shows drives whose log is still on the disk.)
+  const summaries = () => {
+    let files = []
+    try {
+      files = fs.readdirSync(SUMMARY_DIR)
+    } catch {
+      return []
+    }
+    return files
+      .filter(f => f.endsWith('.json') && NAME.test(f.slice(0, -5)))
+      .map(f => {
+        try {
+          const c = JSON.parse(fs.readFileSync(path.join(SUMMARY_DIR, f), 'utf8'))
+          return c.v === VERSION ? { name: f.slice(0, -5), summary: c } : null
+        } catch {
+          return null
+        }
+      })
+      .filter(Boolean)
+  }
+
+  return { list, want, prune, get, summaries, background, backgroundPass, working: () => busy, waiting: () => queue.length }
 }
 
 module.exports = { createDrives, summarise, NAME, clockCorrection }

@@ -363,6 +363,10 @@ install -m 664 "${PB}/web-admin.js" "${KIOSK_DIR}/web-admin.js"   # the optional
 install -m 664 "${PB}/s660-can.js" "${KIOSK_DIR}/s660-can.js"   # CAN service behind /api/vehicle (listen-only; optional)
 install -m 664 "${PB}/s660-drives.js" "${KIOSK_DIR}/s660-drives.js"   # drive history for the web interface (optional)
 install -m 664 "${PB}/s660-netrules.js" "${KIOSK_DIR}/s660-netrules.js"   # per-network rules + WireGuard (optional, BUILD_NOTES §46)
+install -m 664 "${PB}/s660-ha.js" "${KIOSK_DIR}/s660-ha.js"   # Home Assistant over MQTT (optional, BUILD_NOTES §48)
+install -m 664 "${PB}/package.json" "${KIOSK_DIR}/package.json"   # s660-ha.js's one package: mqtt
+install -m 664 "${PB}/package-lock.json" "${KIOSK_DIR}/package-lock.json"
+(cd "${KIOSK_DIR}" && npm ci --omit=dev --no-audit --no-fund)
 sudo install -m 755 "${PB}/s660-web" /usr/local/bin/s660-web   # the web interface from SSH: address + PIN
 
 # The unit. No PAMName=login: cage talks to seatd directly, RuntimeDirectory= provides

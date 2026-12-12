@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Control, ControlEvent } from './controls'
 import {
+  HaView,
+  HA_HIDDEN,
+  haPinChecked,
+  haShortcutOf,
   HoldAction,
   pinChecked,
   pinSaved,
@@ -17,9 +21,13 @@ import { defaultSettings, nextValue, Settings, stepAspect } from './settings'
 import { requestBluetoothConnect } from './useNetwork'
 import { requestPower } from './useSystemStats'
 import { checkWebPin, saveWebPin } from './useWebAdmin'
+import { HaNotice, pressHa, requestHaProbe, unlockHa } from './useHomeAssistant'
 
 export const MODE_HOLD_MS = 600 // hold Mode this long to open the panel switcher
 export const POWER_HOLD_MS = 1500 // hold the knob this long on Restart / Shut down
+export const HA_HOLD_MS = 3000 // ... and this long on a Home Assistant shortcut
+export const holdMs = (action: HoldAction): number => (haShortcutOf(action) ? HA_HOLD_MS : POWER_HOLD_MS)
+const HA_NOTICE_MS = 4000 // how long a shortcut's result stays on its button
 const SCROLL_STEP_PX = 120 // one knob click inside a read-only tab
 
 const CONTROL_LABEL: Record<Control, string> = {
@@ -51,6 +59,7 @@ export interface HeadUnitOptions {
   onNetworkChanged: () => void // a connect attempt finished: refresh the network page
   toggleWebAdmin: () => void
   pinFixed: boolean | null // a fixed web interface PIN is set (null: not known yet)
+  ha?: HaView // the Home Assistant shortcut row (useHomeAssistant.ts)
 }
 
 export interface PinNotice {
@@ -62,7 +71,7 @@ export interface PinNotice {
 // event and returns the one CarPlay should receive, or null when the native UI used it.
 // `carplayShown` is whether CarPlay's video is what is on the glass: the phone is connected and
 // either the setting says to run it automatically or the user has asked for it this connection.
-export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay, onNetworkChanged, toggleWebAdmin, pinFixed }: HeadUnitOptions) => {
+export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay, onNetworkChanged, toggleWebAdmin, pinFixed, ha = HA_HIDDEN }: HeadUnitOptions) => {
   const [ui, setUiState] = useState<UiState>(() => uiFromQuery(window.location.search))
   const uiRef = useRef(ui)
   const setUi = useCallback((next: UiState) => {
@@ -104,6 +113,15 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
   toggleWebRef.current = toggleWebAdmin
   const pinFixedRef = useRef(pinFixed)
   pinFixedRef.current = pinFixed
+  const haRef = useRef(ha)
+  haRef.current = ha
+  const [haNotice, setHaNotice] = useState<HaNotice | null>(null)
+  const haNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const noteHa = useCallback((n: HaNotice, keep: boolean) => {
+    if (haNoticeTimer.current) clearTimeout(haNoticeTimer.current)
+    setHaNotice(n)
+    haNoticeTimer.current = keep ? null : setTimeout(() => setHaNotice(null), HA_NOTICE_MS)
+  }, [])
   const [pinNotice, setPinNotice] = useState<PinNotice | null>(null)
   const pinNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const notePin = useCallback((n: PinNotice) => {
@@ -133,6 +151,12 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
         holdTimer.current = null
         setHolding(null)
         if (action === 'reload') return reloadRef.current()
+        const n = haShortcutOf(action)
+        if (n) {
+          noteHa({ n, result: 'sending' }, true)
+          pressHa(n).then(result => noteHa({ n, result }, false))
+          return
+        }
         setPower({ action, state: 'sending' })
         requestPower(action).then(
           () => setPower({ action, state: 'done' }), // stays up: the Pi is going away
@@ -141,9 +165,9 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
             setTimeout(() => setPower(null), 6000)
           },
         )
-      }, POWER_HOLD_MS)
+      }, holdMs(action))
     },
-    [cancelHold],
+    [cancelHold, noteHa],
   )
 
   useEffect(
@@ -168,7 +192,11 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
           modeTimer.current = setTimeout(() => {
             modeTimer.current = null
             modeWasHeld.current = true
-            if (!uiRef.current.switcher) setUi(openSwitcher(uiRef.current))
+            if (!uiRef.current.switcher) {
+              setUi(openSwitcher(uiRef.current))
+              // The phone check takes a few seconds: start it now, while the knob is turned up to the row.
+              if (haRef.current.shown && !haRef.current.unlocked) requestHaProbe()
+            }
           }, MODE_HOLD_MS)
           return null
         }
@@ -194,7 +222,7 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
         return null
       }
       if (repeat) return null
-      const result = nativeKey(uiRef.current, control, settingsRef.current.accent)
+      const result = nativeKey(uiRef.current, control, settingsRef.current.accent, haRef.current)
       if (result.ui !== uiRef.current) setUi(result.ui)
       if (result.opensCarplay) setAsked(true)
       if (result.aspect) {
@@ -216,6 +244,7 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
           () => setUi(pinChecked(uiRef.current, false)),
         )
       }
+      if (result.haUnlock) unlockHa(result.haUnlock).then(err => setUi(haPinChecked(uiRef.current, err)))
       if (result.pinSave) {
         const { current, next } = result.pinSave
         saveWebPin(current, next).then(
@@ -245,5 +274,5 @@ export const useHeadUnit = ({ plugged, settings, update, preview, reloadCarplay,
     [beginHold, cancelHold, notePin, setUi],
   )
 
-  return { ui, carplayShown, holding, power, lastKey, netBusy, pinNotice, onControl }
+  return { ui, carplayShown, holding, power, lastKey, netBusy, pinNotice, haNotice, onControl }
 }

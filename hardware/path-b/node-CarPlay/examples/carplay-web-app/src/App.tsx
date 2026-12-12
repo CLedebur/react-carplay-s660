@@ -26,6 +26,7 @@ import { useNetwork } from './useNetwork'
 import { useSettings } from './useSettings'
 import { useWebAdmin } from './useWebAdmin'
 import { useNetRules } from './useNetRules'
+import { haView, useHomeAssistant } from './useHomeAssistant'
 import { filterKnob, initialKnobFilter } from './knobFilter'
 import { useSystemStats } from './useSystemStats'
 import { useVehicle, VEHICLE_POLL_MS, VEHICLE_STATUS_POLL_MS } from './useVehicle'
@@ -80,6 +81,8 @@ const SCREENSHOT_VIEW = new URLSearchParams(window.location.search).has('view')
 // physical unplug on this hardware/browser combo.
 const POLL_INTERVAL_MS = 2000
 const NETRULES_POLL_MS = 2000 // the handbrake hold (useNetRules.ts)
+const HA_FAST_POLL_MS = 1000 // the Home Assistant row while the switcher is up (useHomeAssistant.ts)
+const HA_SLOW_POLL_MS = 15000
 
 // Status/error line shown on the splash screen (BUILD_NOTES-adjacent: previously these
 // conditions only ever reached console.error in a kiosk with no devtools — invisible).
@@ -392,6 +395,10 @@ function App() {
   const toggleWebRef = useRef<() => void>(() => {})
   const refreshNetworkRef = useRef<() => void>(() => {})
   const [pinFixedKnown, setPinFixedKnown] = useState<boolean | null>(null) // from useWebAdmin, polled further down
+  // Home Assistant shortcuts (BUILD_NOTES §48): polled every second while the switcher or its PIN entry is up (the
+  // lock follows the engine and the phone check), slowly otherwise (only to learn whether it is set up at all).
+  const [haFast, setHaFast] = useState(false)
+  const ha = useHomeAssistant(haFast ? HA_FAST_POLL_MS : HA_SLOW_POLL_MS)
   const headUnit = useHeadUnit({
     plugged: isPlugged,
     settings,
@@ -401,7 +408,10 @@ function App() {
     onNetworkChanged: () => refreshNetworkRef.current(),
     toggleWebAdmin: () => toggleWebRef.current(),
     pinFixed: pinFixedKnown,
+    ha: haView(ha),
   })
+  const haShowing = headUnit.ui.switcher || headUnit.ui.pin?.purpose === 'ha'
+  useEffect(() => setHaFast(haShowing), [haShowing])
 
   // Night mode also changes while CarPlay runs, so it is sent as a command, not only at start. Auto follows the car's
   // lights (nightMode.ts); `vehicle` is polled below, at least every 2 s while Auto is chosen.
@@ -478,6 +488,8 @@ function App() {
         holding={headUnit.holding}
         power={headUnit.power}
         lastKey={headUnit.lastKey}
+        ha={ha}
+        haNotice={headUnit.haNotice}
         streamLabel={`${streamWidth}×${height} ${started?.fps ?? settings.fps}`}
       />
       <div
